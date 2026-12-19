@@ -1,0 +1,9 @@
+.git
+**/node_modules
+**/.next
+**/out
+**/dist
+**/.turbo
+**/*.tsbuildinfo
+**/.env*
+coverage

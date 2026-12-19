@@ -1,0 +1,16 @@
+{
+  "name": "nexus-commerce-frontend",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter @nexus/storefront dev",
+    "build": "pnpm --filter @nexus/storefront build",
+    "start": "pnpm --filter @nexus/storefront start",
+    "lint": "pnpm --filter @nexus/storefront lint",
+    "typecheck": "pnpm --filter @nexus/storefront typecheck && pnpm --filter @nexus/ui typecheck && pnpm --filter @nexus/api-client typecheck && pnpm --filter @nexus/types typecheck",
+    "generate": "pnpm --filter @nexus/types generate"
+  },
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=20"
+  }
+}
