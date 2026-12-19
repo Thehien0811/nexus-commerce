@@ -9,6 +9,11 @@ IMAGE_TAG ?= latest
 REGISTRY ?= ghcr.io/nexus-commerce
 KUBECTL ?= kubectl
 KUSTOMIZE ?= $(KUBECTL) kustomize
+K3S_CTR ?= sudo k3s ctr
+DEV_IMAGE_TAG := dev
+DEV_OVERLAY := infrastructure/kubernetes/overlays/local
+FRONTEND_HOST ?= 127.0.0.1
+FRONTEND_PORT ?= 3000
 HELM ?= helm
 OVERLAY := infrastructure/kubernetes/overlays/$(K8S_ENV)
 HELM_CHART := infrastructure/helm/nexus-commerce
@@ -34,7 +39,7 @@ PROTO_FILES := $(wildcard backend/api/proto/*/v1/*.proto)
 	backend-build backend-test backend-vet backend-fmt backend-fmt-check \
 	proto-gen test \
 	docker-build docker-push docker-up docker-down \
-	k8s-render k8s-deploy k8s-destroy k8s-istio monitoring-deploy helm-template helm-install \
+	k8s-render k8s-deploy k8s-destroy k8s-istio k8s-dev-images k8s-dev-deploy k8s-dev-frontend k8s-dev-up monitoring-deploy helm-template helm-install \
 	clean
 
 help: ## Show available targets
@@ -161,6 +166,44 @@ docker-push: ## Build and push all images to the configured registry/tag
 
 k8s-render: ## Render the selected Kustomize overlay (K8S_ENV=local|production)
 	$(KUSTOMIZE) $(OVERLAY)
+
+k8s-dev-images: ## Build all dev images and import them into the local K3s containerd
+	@set -euo pipefail; \
+	images=(); \
+	for service in $(BACKEND_SERVICES); do \
+		image="$(REGISTRY)/nexus-$$service:$(DEV_IMAGE_TAG)"; \
+		echo "==> building $$image"; \
+		docker build -f infrastructure/docker/backend.Dockerfile \
+			--build-arg SERVICE_NAME=$$service -t "$$image" backend; \
+		images+=("$$image"); \
+	done; \
+	frontend_image="$(REGISTRY)/nexus-frontend:$(DEV_IMAGE_TAG)"; \
+	echo "==> building $$frontend_image"; \
+	docker build -f infrastructure/docker/frontend.Dockerfile -t "$$frontend_image" frontend; \
+	images+=("$$frontend_image"); \
+	archive="$$(mktemp /tmp/nexus-k3s-images.XXXXXX.tar)"; \
+	trap 'rm -f "$$archive"' EXIT; \
+	echo "==> exporting images for K3s"; \
+	docker save -o "$$archive" "$${images[@]}"; \
+	echo "==> importing images into K3s containerd"; \
+	$(K3S_CTR) images import "$$archive"
+
+k8s-dev-deploy: k8s-dev-images ## Build/load local images, deploy the full stack to K3s, and wait for rollouts
+	$(KUBECTL) -n $(NAMESPACE) delete job postgres-service-databases --ignore-not-found=true --wait=true
+	$(KUBECTL) apply -k $(DEV_OVERLAY)
+	$(KUBECTL) -n $(NAMESPACE) wait --for=condition=complete job/postgres-service-databases --timeout=300s
+	@set -euo pipefail; \
+	for deployment in $(BACKEND_SERVICES) frontend; do \
+		echo "==> waiting for $$deployment"; \
+		$(KUBECTL) -n $(NAMESPACE) rollout status "deployment/$$deployment" --timeout=300s; \
+	done
+
+k8s-dev-frontend: ## Forward the frontend service to http://127.0.0.1:3000 (override FRONTEND_HOST/PORT)
+	@echo "Frontend: http://$(FRONTEND_HOST):$(FRONTEND_PORT)"; \
+	$(KUBECTL) -n $(NAMESPACE) port-forward --address $(FRONTEND_HOST) svc/frontend $(FRONTEND_PORT):3000
+
+k8s-dev-up: k8s-dev-deploy ## Deploy all local images then keep the frontend port-forward open
+	$(MAKE) k8s-dev-frontend NAMESPACE=$(NAMESPACE) FRONTEND_HOST=$(FRONTEND_HOST) FRONTEND_PORT=$(FRONTEND_PORT) KUBECTL='$(KUBECTL)'
 
 k8s-deploy: ## Apply the selected overlay and wait for all deployments
 	$(KUBECTL) apply -k $(OVERLAY)
