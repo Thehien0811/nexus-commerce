@@ -2,9 +2,8 @@ import "server-only";
 
 import type { NextResponse } from "next/server";
 
-export const ACCESS_COOKIE = "nexus_access";
-export const REFRESH_COOKIE = "nexus_refresh";
-export const CART_COOKIE = "nexus_cart";
+import { ACCESS_COOKIE, CART_COOKIE, REFRESH_COOKIE } from "./auth-constants";
+export { ACCESS_COOKIE, CART_COOKIE, REFRESH_COOKIE } from "./auth-constants";
 
 function isSecure(): boolean {
   return process.env.NODE_ENV === "production";

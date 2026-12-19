@@ -38,13 +38,13 @@ func toProtoUser(u User) *authv1.User {
 	}
 }
 
-func (s *AuthServer) issue(u User) (*authv1.AuthResponse, error) {
+func (s *AuthServer) issue(ctx context.Context, u User) (*authv1.AuthResponse, error) {
 	access, err := s.tokens.GenerateAccessToken(u.ID, u.Email, u.Role)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "failed to sign access token")
 	}
 	refresh := pkgauth.RandomToken(32)
-	if err := s.kv.Set(context.Background(), "refresh:"+refresh, u.ID, s.refreshTTL); err != nil {
+	if err := s.kv.Set(ctx, "refresh:"+refresh, u.ID, s.refreshTTL); err != nil {
 		return nil, status.Error(codes.Internal, "failed to persist refresh token")
 	}
 	return &authv1.AuthResponse{
@@ -84,7 +84,7 @@ func (s *AuthServer) Register(ctx context.Context, req *authv1.RegisterRequest) 
 		}
 		return nil, status.Error(codes.Internal, "failed to create user")
 	}
-	return s.issue(u)
+	return s.issue(ctx, u)
 }
 
 func (s *AuthServer) Login(ctx context.Context, req *authv1.LoginRequest) (*authv1.AuthResponse, error) {
@@ -96,7 +96,7 @@ func (s *AuthServer) Login(ctx context.Context, req *authv1.LoginRequest) (*auth
 	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.GetPassword())) != nil {
 		return nil, status.Error(codes.Unauthenticated, "invalid email or password")
 	}
-	return s.issue(u)
+	return s.issue(ctx, u)
 }
 
 func (s *AuthServer) Refresh(ctx context.Context, req *authv1.RefreshRequest) (*authv1.AuthResponse, error) {
@@ -112,13 +112,17 @@ func (s *AuthServer) Refresh(ctx context.Context, req *authv1.RefreshRequest) (*
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "user no longer exists")
 	}
-	_ = s.kv.Delete(ctx, "refresh:"+token)
-	return s.issue(u)
+	if err := s.kv.Delete(ctx, "refresh:"+token); err != nil {
+		return nil, status.Error(codes.Internal, "failed to rotate refresh token")
+	}
+	return s.issue(ctx, u)
 }
 
 func (s *AuthServer) Logout(ctx context.Context, req *authv1.LogoutRequest) (*authv1.LogoutResponse, error) {
 	if token := strings.TrimSpace(req.GetRefreshToken()); token != "" {
-		_ = s.kv.Delete(ctx, "refresh:"+token)
+		if err := s.kv.Delete(ctx, "refresh:"+token); err != nil {
+			return nil, status.Error(codes.Internal, "failed to revoke refresh token")
+		}
 	}
 	return &authv1.LogoutResponse{Success: true}, nil
 }

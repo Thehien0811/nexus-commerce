@@ -2,85 +2,27 @@ import "server-only";
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { createNexusClient, type AuthResponse, type NexusClient, type User } from "@nexus/api-client";
-import { ACCESS_COOKIE, CART_COOKIE, REFRESH_COOKIE } from "./auth-cookies";
-
-export function gatewayUrl(): string {
-  return (process.env.API_GATEWAY_URL ?? "http://localhost:8080").replace(/\/+$/, "");
-}
-
-export function gatewayApiUrl(): string {
-  return `${gatewayUrl()}/api/v1`;
-}
-
-interface TokenPair {
-  accessToken: string;
-  refreshToken: string;
-  expiresIn: number;
-}
-
-/** Calls the gateway refresh endpoint. Returns null when the refresh token is invalid. */
-export async function refreshGatewayTokens(refreshToken: string): Promise<TokenPair | null> {
-  if (!refreshToken) return null;
-  try {
-    const res = await fetch(`${gatewayApiUrl()}/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken }),
-      cache: "no-store",
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as AuthResponse;
-    if (!data.accessToken || !data.refreshToken) return null;
-    return { accessToken: data.accessToken, refreshToken: data.refreshToken, expiresIn: data.expiresIn };
-  } catch {
-    return null;
-  }
-}
-
-export function isTokenExpired(token: string, skewSeconds = 30): boolean {
-  try {
-    const payload = token.split(".")[1];
-    if (!payload) return true;
-    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { exp?: number };
-    if (!decoded.exp) return true;
-    return decoded.exp * 1000 <= Date.now() + skewSeconds * 1000;
-  } catch {
-    return true;
-  }
-}
+import { createNexusClient, type NexusClient, type User } from "@nexus/api-client";
+import { ACCESS_COOKIE, CART_COOKIE } from "./auth-cookies";
+import { gatewayApiUrl } from "./auth-token";
+export { gatewayApiUrl, isTokenExpired, refreshGatewayTokens } from "./auth-token";
 
 export interface ServerApiContext {
   api: NexusClient;
   accessToken?: string;
   cartId?: string;
-  refreshed?: TokenPair;
 }
 
 /**
- * Builds a typed API client for Server Components. Tokens stay in httpOnly
- * cookies and are never sent to the browser. If the access token has expired
- * and a refresh token exists, it is transparently rotated for this request.
+ * Builds a typed API client for Server Components. Middleware refreshes expired
+ * access tokens first and writes the rotated token pair to httpOnly cookies.
  */
 export async function getServerApi(): Promise<ServerApiContext> {
   const cookieStore = await cookies();
-  let accessToken = cookieStore.get(ACCESS_COOKIE)?.value;
-  const refreshToken = cookieStore.get(REFRESH_COOKIE)?.value;
+  const accessToken = cookieStore.get(ACCESS_COOKIE)?.value;
   const cartId = cookieStore.get(CART_COOKIE)?.value;
-  let refreshed: TokenPair | undefined;
-
-  if ((!accessToken || isTokenExpired(accessToken)) && refreshToken) {
-    const pair = await refreshGatewayTokens(refreshToken);
-    if (pair) {
-      accessToken = pair.accessToken;
-      refreshed = pair;
-    } else if (accessToken && isTokenExpired(accessToken)) {
-      accessToken = undefined;
-    }
-  }
-
   const api = createNexusClient({ baseUrl: gatewayApiUrl(), accessToken, cartId });
-  return { api, accessToken, cartId, refreshed };
+  return { api, accessToken, cartId };
 }
 
 /** Returns the current user or null. */
