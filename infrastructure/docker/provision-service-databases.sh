@@ -39,3 +39,6 @@ bootstrap_database nexus_inventory inventory
 bootstrap_database nexus_order orders,order_items
 bootstrap_database nexus_payment payments
 bootstrap_database nexus_notification notifications
+bootstrap_database nexus_cart ""
+bootstrap_database nexus_search ""
+bootstrap_database nexus_api_gateway ""

@@ -30,6 +30,32 @@ spec:
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
+      initContainers:
+        - name: wait-for-database
+          image: postgres:16-alpine
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_USER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_DB
+            - name: DATABASE_NAME
+              value: nexus_api_gateway
+          command:
+            - sh
+            - -c
+            - |
+              until psql -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 1 FROM pg_database WHERE datname = '$DATABASE_NAME'" | grep -qx 1; do sleep 2; done
       containers:
         - name: api-gateway
           image: ghcr.io/nexus-commerce/nexus-api-gateway:latest
@@ -43,6 +69,13 @@ spec:
           env:
             - name: PORT
               value: "8080"
+            - name: DATABASE_NAME
+              value: nexus_api_gateway
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: DATABASE_URL
           readinessProbe:
             httpGet:
               path: /readyz

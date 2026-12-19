@@ -2,67 +2,18 @@ package kv
 
 import (
 	"context"
-	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
 
-// KV is the small key/value abstraction used for refresh tokens and carts.
-// The Redis implementation is used when REDIS_URL is configured; otherwise
-// an in-memory implementation keeps local development friction-free.
+// KV is the small Redis-backed key/value abstraction retained for optional cache integrations.
 type KV interface {
 	Get(ctx context.Context, key string) (string, bool, error)
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
 	Delete(ctx context.Context, key string) error
 	Close() error
 }
-
-type memoryKV struct {
-	mu   sync.RWMutex
-	data map[string]entry
-}
-
-type entry struct {
-	value   string
-	expires time.Time
-}
-
-func NewMemory() KV { return &memoryKV{data: make(map[string]entry)} }
-
-func (m *memoryKV) Get(_ context.Context, key string) (string, bool, error) {
-	m.mu.RLock()
-	e, ok := m.data[key]
-	m.mu.RUnlock()
-	if !ok {
-		return "", false, nil
-	}
-	if !e.expires.IsZero() && time.Now().After(e.expires) {
-		_ = m.Delete(context.Background(), key)
-		return "", false, nil
-	}
-	return e.value, true, nil
-}
-
-func (m *memoryKV) Set(_ context.Context, key, value string, ttl time.Duration) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	e := entry{value: value}
-	if ttl > 0 {
-		e.expires = time.Now().Add(ttl)
-	}
-	m.data[key] = e
-	return nil
-}
-
-func (m *memoryKV) Delete(_ context.Context, key string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	delete(m.data, key)
-	return nil
-}
-
-func (m *memoryKV) Close() error { return nil }
 
 type redisKV struct{ client *redis.Client }
 
@@ -102,19 +53,18 @@ func (r *redisKV) Delete(ctx context.Context, key string) error {
 
 func (r *redisKV) Close() error { return r.client.Close() }
 
-// Open connects to Redis when url is non-empty and reachable, otherwise it
-// returns the in-memory fallback. The boolean reports whether Redis is active.
+// Open connects to Redis. It returns nil and false when Redis is not configured or reachable.
 func Open(ctx context.Context, url string) (KV, bool) {
 	if url == "" {
-		return NewMemory(), false
+		return nil, false
 	}
 	store, err := NewRedis(url)
 	if err != nil {
-		return NewMemory(), false
+		return nil, false
 	}
 	if err := store.(*redisKV).client.Ping(ctx).Err(); err != nil {
 		_ = store.Close()
-		return NewMemory(), false
+		return nil, false
 	}
 	return store, true
 }

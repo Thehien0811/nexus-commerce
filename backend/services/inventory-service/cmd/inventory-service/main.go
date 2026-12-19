@@ -2,12 +2,13 @@ package main
 
 import (
 	"context"
-	"github.com/nexus-commerce/backend/services/inventory-service/internal/app"
+	"github.com/nexus-commerce/backend/services/inventory-service/internal/repository"
+	grpctransport "github.com/nexus-commerce/backend/services/inventory-service/internal/transport/grpc"
+	usecase "github.com/nexus-commerce/backend/services/inventory-service/internal/usecase"
 	"os"
 	"os/signal"
 	"syscall"
 
-	inventoryv1 "github.com/nexus-commerce/backend/api/gen/go/inventory/v1"
 	"github.com/nexus-commerce/backend/pkg/config"
 	"github.com/nexus-commerce/backend/pkg/database"
 	"github.com/nexus-commerce/backend/pkg/events"
@@ -27,20 +28,15 @@ func main() {
 		log.Error("database_open_failed", "error", err)
 		os.Exit(1)
 	}
-	var store app.Store = app.NewMemoryStore()
-	if pool != nil {
-		defer pool.Close()
-		if err := app.Migrate(ctx, pool); err != nil {
-			log.Error("database_migrate_failed", "error", err)
-			os.Exit(1)
-		}
-		store = app.NewPGStore(pool)
-		log.Info("inventory_store_ready", "backend", "postgres")
-	} else {
-		log.Warn("inventory_store_ready", "backend", "memory")
+	defer pool.Close()
+	if err := repository.Migrate(ctx, pool); err != nil {
+		log.Error("database_migrate_failed", "error", err)
+		os.Exit(1)
 	}
+	store := repository.NewPGStore(pool)
+	log.Info("inventory_store_ready", "backend", "postgres")
 	if config.Bool("SEED_DEMO_DATA", true) {
-		n, err := app.SeedInventory(ctx, store)
+		n, err := usecase.SeedInventory(ctx, store)
 		if err != nil {
 			log.Warn("inventory_seed_failed", "error", err)
 		} else if n > 0 {
@@ -52,12 +48,8 @@ func main() {
 	defer bus.Close()
 	log.Info("events_ready", "backend", map[bool]string{true: "nats-jetstream", false: "memory"}[nats])
 
-	srv := app.NewInventoryServer(store, bus)
-	var readinessChecks []httpx.ReadinessCheck
-	if pool != nil {
-		readinessChecks = append(readinessChecks, func(ctx context.Context) error { return pool.Ping(ctx) })
-	}
-	httpSrv := httpx.NewServer("inventory-service", log, readinessChecks...)
+	srv := usecase.NewInventoryServer(store, bus)
+	httpSrv := httpx.NewServer("inventory-service", log, func(ctx context.Context) error { return pool.Ping(ctx) })
 	go func() {
 		if err := httpx.Serve(ctx, log, "inventory-service", ":"+config.Get("HTTP_PORT", "9004"), httpSrv); err != nil {
 			log.Error("http_server_error", "error", err)
@@ -66,7 +58,7 @@ func main() {
 	}()
 
 	if err := grpcx.Serve(ctx, log, "inventory-service", ":"+config.Get("GRPC_PORT", "9104"), func(s *grpc.Server) {
-		inventoryv1.RegisterInventoryServiceServer(s, srv)
+		grpctransport.Register(s, srv)
 	}); err != nil {
 		log.Error("grpc_server_error", "error", err)
 		os.Exit(1)

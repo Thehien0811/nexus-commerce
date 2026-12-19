@@ -14,3 +14,9 @@ func TestParseConfigSelectsServiceDatabase(t *testing.T) {
 		t.Fatalf("host = %q, want localhost", got)
 	}
 }
+
+func TestOpenForDatabaseRequiresDSN(t *testing.T) {
+	if _, err := OpenForDatabase(t.Context(), "", "nexus_auth"); err == nil {
+		t.Fatal("expected an error when the database URL is empty")
+	}
+}

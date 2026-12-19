@@ -36,11 +36,12 @@ flowchart LR
   Order --> PostgreSQL
   Payment --> PostgreSQL
   Notification --> PostgreSQL
-  Auth --> Redis[(Redis)]
-  Cart --> Redis
+  Cart --> PostgreSQL
+  Search --> PostgreSQL
+  Gateway --> PostgreSQL
 ```
 
-The diagram shows current process dependencies. The local compose and Kubernetes setups currently supply one PostgreSQL instance and a shared `DATABASE_URL`; repositories and tables are service-owned, but database-per-service isolation is not yet enforced. Cart storage and auth refresh-token storage can use Redis, with process memory fallback for local development. Search, gateway, and user currently use in-memory state where no persistent store is wired.
+The diagram shows current process dependencies. All ten Go services must connect to the same PostgreSQL server before opening their HTTP or gRPC listeners, and each service selects its own logical database with `DATABASE_NAME`. Relational services store their domain records there; Cart stores cart state, Auth stores refresh tokens, and Search stores a catalog snapshot used to rebuild its derived in-memory index. The API gateway has no domain records but still requires its own database connection as a startup dependency. Redis remains available to infrastructure but is not a source of service state.
 
 ## Contracts and runtime
 
@@ -69,14 +70,32 @@ The local setup keeps Traefik as the ingress controller and installs the Istio `
 
 Per-service Kubernetes ServiceAccounts give each backend a distinct Istio workload identity. The current local profile does not apply `AuthorizationPolicy` rules yet; service-level allow lists need to follow the actual caller/dependency map. The Istio manifests and k3s install steps are in `../infrastructure/istio/README.md`.
 
-## Service internals today
+## Service internals
 
-Each service is a Go module under `services/<service>/`. Executables now live in `cmd/<service>/`; service behavior, stores, migrations, and their unit tests live under `internal/app/`. Shared technical packages live in `pkg/`; API contracts and generated code live in `api/`. Module paths and the Go workspace remain unchanged.
+Each service is a Go module under `services/<service>/`. Persistent services and domain services use this layout:
+
+```text
+services/<service>/
+├── cmd/<service>/                 # configuration, dependency wiring, process lifecycle
+└── internal/
+    ├── domain/                    # service entities, errors, repository ports
+    ├── usecase/                   # application workflows and service behavior
+    ├── repository/                # PostgreSQL, Redis, memory, and gRPC client adapters
+    │   └── migrations/            # service-owned SQL schema
+    └── transport/grpc/            # gRPC contract registration
+```
+
+The API gateway is an HTTP edge service, so its handlers live under `services/api-gateway/internal/transport/http/`; it has no domain repository of its own. Cart's repository is Redis-backed, and search's repository adapter calls catalog over gRPC while its search index remains in memory. Shared technical packages live in `pkg/`; API contracts and generated code live in `api/`. Module paths and the Go workspace remain unchanged.
+
+Repository interfaces and core entities have been moved to each service's `internal/domain`, implementations and SQL migrations to `internal/repository`, and business workflows to `internal/usecase`. Command packages wire these dependencies and register gRPC transport. The refactor preserves existing protobuf APIs and use case behavior.
+
+This is a staged Clean Architecture boundary: existing use case methods still accept and return generated protobuf types, so transport DTO mapping has not yet been fully separated from application logic. The transport packages currently centralize registration rather than owning all request/response mapping. Further work can move those conversions into gRPC handlers without changing the protobuf contracts.
 
 Persistent services select their logical PostgreSQL database independently, even when they share a PostgreSQL server:
 
 | Service | Database |
 | --- | --- |
+| api-gateway | `nexus_api_gateway` |
 | auth-service | `nexus_auth` |
 | user-service | `nexus_user` |
 | catalog-service | `nexus_catalog` |
@@ -84,12 +103,13 @@ Persistent services select their logical PostgreSQL database independently, even
 | order-service | `nexus_order` |
 | payment-service | `nexus_payment` |
 | notification-service | `nexus_notification` |
+| cart-service | `nexus_cart` |
+| search-service | `nexus_search` |
 
-`DATABASE_NAME` can override the service default. Cart and search do not persist state to PostgreSQL today.
+`DATABASE_NAME` can override the service default. The endpoint is shared, while each service connects to its own database. A missing PostgreSQL URL, failed connection, migration, or ping prevents that service from starting. The gateway's database is a startup dependency only; it has no application data of its own.
 
 ## Migration records
 
 - Audit and phased migration checklist: `backend-audit-plan.md`.
-- Current changes: command and internal package boundaries, service-specific PostgreSQL database selection, shared HTTP/gRPC shutdown, PostgreSQL readiness checks, versioned migrations, and focused readiness/database selection tests.
-- Runtime provisioning must create the seven named databases. Compose, Kubernetes, Helm, and the shared Docker build file still need corresponding changes; these files are in the repository root infrastructure tree.
-- Remaining work includes transactional outbox and idempotency, deeper domain/application/infrastructure package separation, full OpenTelemetry tracing, and infrastructure updates that require write access to the repository root infrastructure tree.
+- Current changes: command and internal package boundaries, required service-specific PostgreSQL connections, per-service repositories and migrations, shared HTTP/gRPC shutdown, readiness checks, and focused use case/database tests.
+- Remaining work includes separating protobuf transport DTOs from use cases, transactional outbox and idempotency, full OpenTelemetry tracing, and broader integration tests against PostgreSQL, Redis, and NATS.

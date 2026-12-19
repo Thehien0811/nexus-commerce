@@ -11,8 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Open creates a pgx pool and verifies connectivity. Returns nil when dsn is
-// empty so services can run with their in-memory repository for local dev.
+// Open creates a pgx pool and verifies connectivity. A missing DSN is an error;
+// services must not start with volatile storage in place of PostgreSQL.
 func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	return OpenForDatabase(ctx, dsn, "")
 }
@@ -21,7 +21,7 @@ func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 // services share a PostgreSQL server while keeping separate logical databases.
 func OpenForDatabase(ctx context.Context, dsn, databaseName string) (*pgxpool.Pool, error) {
 	if dsn == "" {
-		return nil, nil
+		return nil, fmt.Errorf("database url is required")
 	}
 	cfg, err := parseConfig(dsn, databaseName)
 	if err != nil {

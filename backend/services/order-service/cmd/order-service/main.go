@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
-	"github.com/nexus-commerce/backend/services/order-service/internal/app"
+	"github.com/nexus-commerce/backend/services/order-service/internal/repository"
+	grpctransport "github.com/nexus-commerce/backend/services/order-service/internal/transport/grpc"
+	usecase "github.com/nexus-commerce/backend/services/order-service/internal/usecase"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -10,7 +12,6 @@ import (
 
 	cartv1 "github.com/nexus-commerce/backend/api/gen/go/cart/v1"
 	inventoryv1 "github.com/nexus-commerce/backend/api/gen/go/inventory/v1"
-	orderv1 "github.com/nexus-commerce/backend/api/gen/go/order/v1"
 	paymentv1 "github.com/nexus-commerce/backend/api/gen/go/payment/v1"
 	userv1 "github.com/nexus-commerce/backend/api/gen/go/user/v1"
 	"github.com/nexus-commerce/backend/pkg/config"
@@ -41,18 +42,13 @@ func main() {
 		log.Error("database_open_failed", "error", err)
 		os.Exit(1)
 	}
-	var store app.Store = app.NewMemoryStore()
-	if pool != nil {
-		defer pool.Close()
-		if err := app.Migrate(ctx, pool); err != nil {
-			log.Error("database_migrate_failed", "error", err)
-			os.Exit(1)
-		}
-		store = app.NewPGStore(pool)
-		log.Info("order_store_ready", "backend", "postgres")
-	} else {
-		log.Warn("order_store_ready", "backend", "memory")
+	defer pool.Close()
+	if err := repository.Migrate(ctx, pool); err != nil {
+		log.Error("database_migrate_failed", "error", err)
+		os.Exit(1)
 	}
+	store := repository.NewPGStore(pool)
+	log.Info("order_store_ready", "backend", "postgres")
 
 	cartConn := dial(config.Get("CART_GRPC_ADDR", "localhost:9105"), log, "cart")
 	defer cartConn.Close()
@@ -67,19 +63,15 @@ func main() {
 	defer bus.Close()
 	log.Info("events_ready", "backend", map[bool]string{true: "nats-jetstream", false: "memory"}[nats])
 
-	srv := app.NewOrderServer(
+	srv := usecase.NewOrderServer(
 		store,
-		app.NewGRPCCartClient(cartv1.NewCartServiceClient(cartConn)),
-		app.NewGRPCInventoryClient(inventoryv1.NewInventoryServiceClient(inventoryConn)),
-		app.NewGRPCPaymentClient(paymentv1.NewPaymentServiceClient(paymentConn)),
-		app.NewGRPCUserClient(userv1.NewUserServiceClient(userConn)),
+		repository.NewGRPCCartClient(cartv1.NewCartServiceClient(cartConn)),
+		repository.NewGRPCInventoryClient(inventoryv1.NewInventoryServiceClient(inventoryConn)),
+		repository.NewGRPCPaymentClient(paymentv1.NewPaymentServiceClient(paymentConn)),
+		repository.NewGRPCUserClient(userv1.NewUserServiceClient(userConn)),
 		bus, log,
 	)
-	var readinessChecks []httpx.ReadinessCheck
-	if pool != nil {
-		readinessChecks = append(readinessChecks, func(ctx context.Context) error { return pool.Ping(ctx) })
-	}
-	httpSrv := httpx.NewServer("order-service", log, readinessChecks...)
+	httpSrv := httpx.NewServer("order-service", log, func(ctx context.Context) error { return pool.Ping(ctx) })
 	go func() {
 		if err := httpx.Serve(ctx, log, "order-service", ":"+config.Get("HTTP_PORT", "9006"), httpSrv); err != nil {
 			log.Error("http_server_error", "error", err)
@@ -87,7 +79,7 @@ func main() {
 		}
 	}()
 	if err := grpcx.Serve(ctx, log, "order-service", ":"+config.Get("GRPC_PORT", "9106"), func(s *grpc.Server) {
-		orderv1.RegisterOrderServiceServer(s, srv)
+		grpctransport.Register(s, srv)
 	}); err != nil {
 		log.Error("grpc_server_error", "error", err)
 		os.Exit(1)

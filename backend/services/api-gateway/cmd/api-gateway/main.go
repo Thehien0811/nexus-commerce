@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"github.com/nexus-commerce/backend/services/api-gateway/internal/app"
+	httptransport "github.com/nexus-commerce/backend/services/api-gateway/internal/transport/http"
 	"net/http"
 	"os"
 	"os/signal"
@@ -20,6 +20,7 @@ import (
 	searchv1 "github.com/nexus-commerce/backend/api/gen/go/search/v1"
 	userv1 "github.com/nexus-commerce/backend/api/gen/go/user/v1"
 	"github.com/nexus-commerce/backend/pkg/config"
+	"github.com/nexus-commerce/backend/pkg/database"
 	"github.com/nexus-commerce/backend/pkg/grpcx"
 	"github.com/nexus-commerce/backend/pkg/logger"
 	"google.golang.org/grpc"
@@ -29,6 +30,13 @@ func main() {
 	log := logger.New("api-gateway")
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	pool, err := database.OpenForDatabase(ctx, config.Get("DATABASE_URL", ""), config.Get("DATABASE_NAME", "nexus_api_gateway"))
+	if err != nil {
+		log.Error("database_open_failed", "error", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+	log.Info("database_ready", "database", config.Get("DATABASE_NAME", "nexus_api_gateway"))
 
 	conn := func(env, fallback, name string) *grpc.ClientConn {
 		c, err := grpcx.Dial(config.Get(env, fallback))
@@ -57,7 +65,7 @@ func main() {
 	notificationConn := conn("NOTIFICATION_GRPC_ADDR", "localhost:9108", "notification")
 	defer notificationConn.Close()
 
-	gw := app.NewGateway(
+	gw := httptransport.NewGateway(
 		authv1.NewAuthServiceClient(authConn),
 		userv1.NewUserServiceClient(userConn),
 		catalogv1.NewCatalogServiceClient(catalogConn),

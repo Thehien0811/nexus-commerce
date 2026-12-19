@@ -155,6 +155,7 @@ services:
     image: nexus/cart-service:local
     environment:
       <<: *backend-env
+      DATABASE_NAME: nexus_cart
       HTTP_PORT: "9005"
       GRPC_PORT: "9105"
       CATALOG_GRPC_ADDR: catalog-service:9103
@@ -224,6 +225,7 @@ services:
     image: nexus/search-service:local
     environment:
       <<: *backend-env
+      DATABASE_NAME: nexus_search
       HTTP_PORT: "9009"
       GRPC_PORT: "9109"
       CATALOG_GRPC_ADDR: catalog-service:9103
@@ -240,6 +242,7 @@ services:
     image: nexus/api-gateway:local
     environment:
       <<: *backend-env
+      DATABASE_NAME: nexus_api_gateway
       PORT: "8080"
       AUTH_GRPC_ADDR: auth-service:9101
       USER_GRPC_ADDR: user-service:9102

@@ -73,8 +73,10 @@ services:
     httpPort: 8080
     grpcPort: 0
     env:
+      DATABASE_NAME: nexus_api_gateway
       PORT: "8080"
-    secretEnv: {}
+    secretEnv:
+      DATABASE_URL: DATABASE_URL
     resources:
       requests:
         cpu: 100m
@@ -185,9 +187,11 @@ services:
     httpPort: 9005
     grpcPort: 9105
     env:
+      DATABASE_NAME: nexus_cart
       HTTP_PORT: "9005"
       GRPC_PORT: "9105"
-    secretEnv: {}
+    secretEnv:
+      DATABASE_URL: DATABASE_URL
     resources:
       requests:
         cpu: 100m
@@ -267,9 +271,11 @@ services:
     httpPort: 9009
     grpcPort: 9109
     env:
+      DATABASE_NAME: nexus_search
       HTTP_PORT: "9009"
       GRPC_PORT: "9109"
-    secretEnv: {}
+    secretEnv:
+      DATABASE_URL: DATABASE_URL
     resources:
       requests:
         cpu: 100m
