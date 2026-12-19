@@ -3,12 +3,13 @@ package main
 import (
 	"context"
 	"errors"
-	httptransport "github.com/nexus-commerce/backend/services/api-gateway/internal/transport/http"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	httptransport "github.com/nexus-commerce/backend/services/api-gateway/internal/transport/http"
 
 	authv1 "github.com/nexus-commerce/backend/api/gen/go/auth/v1"
 	cartv1 "github.com/nexus-commerce/backend/api/gen/go/cart/v1"
@@ -23,6 +24,7 @@ import (
 	"github.com/nexus-commerce/backend/pkg/database"
 	"github.com/nexus-commerce/backend/pkg/grpcx"
 	"github.com/nexus-commerce/backend/pkg/logger"
+	"github.com/nexus-commerce/backend/services/api-gateway/internal/infrastructure/authorization"
 	"google.golang.org/grpc"
 )
 
@@ -65,6 +67,12 @@ func main() {
 	notificationConn := conn("NOTIFICATION_GRPC_ADDR", "localhost:9108", "notification")
 	defer notificationConn.Close()
 
+	authorizer, err := authorization.New()
+	if err != nil {
+		log.Error("authorization_policy_load_failed", "error", err)
+		os.Exit(1)
+	}
+
 	gw := httptransport.NewGateway(
 		authv1.NewAuthServiceClient(authConn),
 		userv1.NewUserServiceClient(userConn),
@@ -75,6 +83,7 @@ func main() {
 		paymentv1.NewPaymentServiceClient(paymentConn),
 		searchv1.NewSearchServiceClient(searchConn),
 		notificationv1.NewNotificationServiceClient(notificationConn),
+		authorizer,
 		log,
 		config.CSV("CORS_ALLOWED_ORIGINS", "http://localhost:3000"),
 	)

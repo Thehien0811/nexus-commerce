@@ -35,6 +35,12 @@ type Gateway struct {
 	notifications notificationv1.NotificationServiceClient
 	log           *slog.Logger
 	engine        *gin.Engine
+	authorizer    Authorizer
+}
+
+// Authorizer evaluates whether an authenticated role may access a resource.
+type Authorizer interface {
+	Enforce(subject, object, action string) (bool, error)
 }
 
 func NewGateway(
@@ -47,12 +53,14 @@ func NewGateway(
 	payments paymentv1.PaymentServiceClient,
 	search searchv1.SearchServiceClient,
 	notifications notificationv1.NotificationServiceClient,
+	authorizer Authorizer,
 	log *slog.Logger,
 	allowedOrigins []string,
 ) *Gateway {
 	g := &Gateway{
 		auth: auth, users: users, catalog: catalog, inventory: inventory, cart: cart,
 		orders: orders, payments: payments, search: search, notifications: notifications, log: log,
+		authorizer: authorizer,
 	}
 	r := httpx.NewServer("api-gateway", log)
 	r.Use(httpx.CORS(allowedOrigins))
@@ -94,7 +102,7 @@ func (g *Gateway) routes() {
 
 	// Authenticated routes
 	authed := v1.Group("")
-	authed.Use(g.requireAuth())
+	authed.Use(g.requireAuth(), g.authorize())
 	{
 		authed.GET("/auth/me", g.me)
 		authed.GET("/users/me", g.getProfile)
@@ -113,7 +121,7 @@ func (g *Gateway) routes() {
 
 	// Admin routes
 	admin := v1.Group("/admin")
-	admin.Use(g.requireAuth(), g.requireAdmin())
+	admin.Use(g.requireAuth(), g.authorize())
 	{
 		admin.GET("/stats", g.adminStats)
 		admin.POST("/products", g.createProduct)
@@ -184,10 +192,16 @@ func (g *Gateway) optionalAuth() gin.HandlerFunc {
 	}
 }
 
-func (g *Gateway) requireAdmin() gin.HandlerFunc {
+func (g *Gateway) authorize() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.GetString(ctxRole) != "admin" {
-			httpx.Abort(c, http.StatusForbidden, "forbidden", "admin access required")
+		allowed, err := g.authorizer.Enforce(c.GetString(ctxRole), c.FullPath(), c.Request.Method)
+		if err != nil {
+			g.log.Error("authorization_evaluation_failed", "path", c.FullPath(), "error", err)
+			httpx.Abort(c, http.StatusInternalServerError, "internal_error", "authorization could not be evaluated")
+			return
+		}
+		if !allowed {
+			httpx.Abort(c, http.StatusForbidden, "forbidden", "permission denied")
 			return
 		}
 		c.Next()
