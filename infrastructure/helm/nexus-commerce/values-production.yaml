@@ -1,0 +1,123 @@
+global:
+  imageTag: "1.0.0"
+  imagePullPolicy: IfNotPresent
+
+istio:
+  enabled: true
+
+frontend:
+  replicas: 3
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 12
+    targetCPUUtilizationPercentage: 70
+
+services:
+  api-gateway:
+    replicas: 3
+    resources:
+      requests:
+        cpu: 200m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+    autoscaling:
+      enabled: true
+      minReplicas: 3
+      maxReplicas: 12
+      targetCPUUtilizationPercentage: 70
+  auth-service:
+    replicas: 3
+    resources:
+      requests:
+        cpu: 200m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+  user-service:
+    replicas: 3
+    resources:
+      requests:
+        cpu: 200m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+  catalog-service:
+    replicas: 3
+    resources:
+      requests:
+        cpu: 200m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+    autoscaling:
+      enabled: true
+      minReplicas: 3
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 70
+  inventory-service:
+    replicas: 3
+    resources:
+      requests:
+        cpu: 200m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+  cart-service:
+    replicas: 3
+    resources:
+      requests:
+        cpu: 200m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+  order-service:
+    replicas: 3
+    resources:
+      requests:
+        cpu: 200m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+  payment-service:
+    replicas: 3
+    resources:
+      requests:
+        cpu: 200m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+  notification-service:
+    replicas: 3
+    resources:
+      requests:
+        cpu: 200m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+  search-service:
+    replicas: 3
+    resources:
+      requests:
+        cpu: 200m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi

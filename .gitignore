@@ -1,0 +1,30 @@
+# Dependencies and build output
+node_modules/
+.pnpm-store/
+.next/
+out/
+dist/
+.turbo/
+*.tsbuildinfo
+bin/
+coverage.out
+*.test
+
+# Compiled Go service binaries produced by local builds
+backend/services/*/*-service
+backend/services/api-gateway/api-gateway
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+hien0811@
+hien0811@.pub
+
+# Local tooling
+.DS_Store
+.idea/
+.vscode/
+*.log

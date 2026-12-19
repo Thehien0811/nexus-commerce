@@ -1,0 +1,171 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+  namespace: nexus
+  labels:
+    app: postgres
+    tier: data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: nexus
+  labels:
+    app: postgres
+    tier: data
+    app.kubernetes.io/part-of: nexus-commerce
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+        tier: data
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_DB
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: postgres-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: nexus
+  labels:
+    app: postgres
+spec:
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-service-databases
+  namespace: nexus
+  labels:
+    app.kubernetes.io/part-of: nexus-commerce
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        app: postgres-service-databases
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: create-databases
+          image: postgres:16-alpine
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_USER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_DB
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              until pg_isready -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB"; do sleep 2; done
+              bootstrap_database() {
+                db="$1"
+                tables="$2"
+                exists="$(psql -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 1 FROM pg_database WHERE datname = '$db'")"
+                if [ "$exists" != "1" ]; then
+                  psql -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$db\""
+                fi
+                psql -h postgres -U "$POSTGRES_USER" -d "$db" -v ON_ERROR_STOP=1 -c "CREATE TABLE IF NOT EXISTS nexus_service_bootstrap (id TEXT PRIMARY KEY, completed_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+                completed="$(psql -h postgres -U "$POSTGRES_USER" -d "$db" -Atc "SELECT 1 FROM nexus_service_bootstrap WHERE id = 'legacy-shared-v1'")"
+                if [ "$completed" = "1" ]; then return; fi
+                table_args=""
+                for table in $(printf '%s' "$tables" | tr ',' ' '); do
+                  found="$(psql -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT to_regclass('public.$table') IS NOT NULL")"
+                  if [ "$found" = "t" ]; then table_args="$table_args --table=$table"; fi
+                done
+                dump="$(mktemp)"
+                if [ -n "$table_args" ]; then pg_dump -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-privileges $table_args > "$dump"; fi
+                psql -h postgres -U "$POSTGRES_USER" -d "$db" -v ON_ERROR_STOP=1 -f "$dump"
+                rm -f "$dump"
+                psql -h postgres -U "$POSTGRES_USER" -d "$db" -v ON_ERROR_STOP=1 -c "INSERT INTO nexus_service_bootstrap (id) VALUES ('legacy-shared-v1') ON CONFLICT (id) DO NOTHING"
+              }
+              bootstrap_database nexus_auth auth_users
+              bootstrap_database nexus_user profiles,addresses
+              bootstrap_database nexus_catalog categories,products
+              bootstrap_database nexus_inventory inventory
+              bootstrap_database nexus_order orders,order_items
+              bootstrap_database nexus_payment payments
+              bootstrap_database nexus_notification notifications

@@ -1,0 +1,36 @@
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: nexus
+  namespace: nexus
+spec:
+  hosts:
+    - nexus.local
+    - api.nexus.local
+  gateways:
+    - nexus-gateway
+  http:
+    - name: api
+      match:
+        - authority:
+            exact: api.nexus.local
+      route:
+        - destination:
+            host: api-gateway.nexus.svc.cluster.local
+            port:
+              number: 8080
+      retries:
+        attempts: 2
+        perTryTimeout: 3s
+    - name: storefront
+      match:
+        - authority:
+            exact: nexus.local
+      route:
+        - destination:
+            host: frontend.nexus.svc.cluster.local
+            port:
+              number: 3000
+      retries:
+        attempts: 2
+        perTryTimeout: 5s

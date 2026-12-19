@@ -1,0 +1,31 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: nexus
+    monitor: prometheus
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: nexus-services
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - api-gateway.nexus.svc.cluster.local:8080
+          - auth-service.nexus.svc.cluster.local:9001
+          - user-service.nexus.svc.cluster.local:9002
+          - catalog-service.nexus.svc.cluster.local:9003
+          - inventory-service.nexus.svc.cluster.local:9004
+          - cart-service.nexus.svc.cluster.local:9005
+          - order-service.nexus.svc.cluster.local:9006
+          - payment-service.nexus.svc.cluster.local:9007
+          - notification-service.nexus.svc.cluster.local:9008
+          - search-service.nexus.svc.cluster.local:9009
+        labels:
+          namespace: nexus

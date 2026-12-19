@@ -1,0 +1,290 @@
+{{- if .Values.infra.postgres.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+  namespace: {{ include "nexus.namespace" . }}
+  labels:
+    app: postgres
+    tier: data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.infra.postgres.storage }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: {{ include "nexus.namespace" . }}
+  labels:
+    app: postgres
+    tier: data
+    {{- include "nexus.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+        tier: data
+    spec:
+      containers:
+        - name: postgres
+          image: {{ .Values.infra.postgres.image }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_DB
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: postgres-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: {{ include "nexus.namespace" . }}
+  labels:
+    app: postgres
+spec:
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-service-databases
+  namespace: {{ include "nexus.namespace" . }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        app: postgres-service-databases
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: create-databases
+          image: {{ .Values.infra.postgres.image }}
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_USER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: nexus-secrets
+                  key: POSTGRES_DB
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              until pg_isready -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB"; do sleep 2; done
+              bootstrap_database() {
+                db="$1"
+                tables="$2"
+                exists="$(psql -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 1 FROM pg_database WHERE datname = '$db'")"
+                if [ "$exists" != "1" ]; then
+                  psql -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$db\""
+                fi
+                psql -h postgres -U "$POSTGRES_USER" -d "$db" -v ON_ERROR_STOP=1 -c "CREATE TABLE IF NOT EXISTS nexus_service_bootstrap (id TEXT PRIMARY KEY, completed_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+                completed="$(psql -h postgres -U "$POSTGRES_USER" -d "$db" -Atc "SELECT 1 FROM nexus_service_bootstrap WHERE id = 'legacy-shared-v1'")"
+                if [ "$completed" = "1" ]; then return; fi
+                table_args=""
+                for table in $(printf '%s' "$tables" | tr ',' ' '); do
+                  found="$(psql -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT to_regclass('public.$table') IS NOT NULL")"
+                  if [ "$found" = "t" ]; then table_args="$table_args --table=$table"; fi
+                done
+                dump="$(mktemp)"
+                if [ -n "$table_args" ]; then pg_dump -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-privileges $table_args > "$dump"; fi
+                psql -h postgres -U "$POSTGRES_USER" -d "$db" -v ON_ERROR_STOP=1 -f "$dump"
+                rm -f "$dump"
+                psql -h postgres -U "$POSTGRES_USER" -d "$db" -v ON_ERROR_STOP=1 -c "INSERT INTO nexus_service_bootstrap (id) VALUES ('legacy-shared-v1') ON CONFLICT (id) DO NOTHING"
+              }
+              bootstrap_database nexus_auth auth_users
+              bootstrap_database nexus_user profiles,addresses
+              bootstrap_database nexus_catalog categories,products
+              bootstrap_database nexus_inventory inventory
+              bootstrap_database nexus_order orders,order_items
+              bootstrap_database nexus_payment payments
+              bootstrap_database nexus_notification notifications
+---
+{{- end }}
+{{- if .Values.infra.redis.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: {{ include "nexus.namespace" . }}
+  labels:
+    app: redis
+    tier: data
+    {{- include "nexus.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+        tier: data
+    spec:
+      containers:
+        - name: redis
+          image: {{ .Values.infra.redis.image }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          args: ["--appendonly", "yes"]
+          ports:
+            - name: redis
+              containerPort: 6379
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: {{ include "nexus.namespace" . }}
+  labels:
+    app: redis
+spec:
+  selector:
+    app: redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+{{- end }}
+{{- if .Values.infra.nats.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nats
+  namespace: {{ include "nexus.namespace" . }}
+  labels:
+    app: nats
+    tier: data
+    {{- include "nexus.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nats
+  template:
+    metadata:
+      labels:
+        app: nats
+        tier: data
+    spec:
+      containers:
+        - name: nats
+          image: {{ .Values.infra.nats.image }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          args: ["-js", "-m", "8222"]
+          ports:
+            - name: client
+              containerPort: 4222
+            - name: monitoring
+              containerPort: 8222
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: monitoring
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nats
+  namespace: {{ include "nexus.namespace" . }}
+  labels:
+    app: nats
+spec:
+  selector:
+    app: nats
+  ports:
+    - name: client
+      port: 4222
+      targetPort: client
+    - name: monitoring
+      port: 8222
+      targetPort: monitoring
+{{- end }}

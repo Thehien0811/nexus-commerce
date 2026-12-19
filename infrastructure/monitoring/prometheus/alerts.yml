@@ -1,0 +1,38 @@
+groups:
+  - name: nexus-commerce
+    rules:
+      - alert: NexusServiceDown
+        expr: up{job="nexus-services"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Nexus service {{ $labels.instance }} is down"
+          description: "Prometheus has been unable to scrape {{ $labels.instance }} for more than 1 minute."
+
+      - alert: NexusHighGoroutines
+        expr: go_goroutines{job="nexus-services"} > 500
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High goroutine count on {{ $labels.instance }}"
+          description: "{{ $labels.instance }} reports {{ $value }} goroutines for 5 minutes."
+
+      - alert: NexusHighMemory
+        expr: process_resident_memory_bytes{job="nexus-services"} > 512 * 1024 * 1024
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory usage on {{ $labels.instance }}"
+          description: "{{ $labels.instance }} is using {{ $value | humanize1024 }}B resident memory."
+
+      - alert: NexusNoHealthyInstances
+        expr: count(up{job="nexus-services"} == 1) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "All Nexus backend services are unreachable"
+          description: "No Nexus service metrics targets are up."

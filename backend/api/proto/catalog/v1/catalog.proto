@@ -1,0 +1,145 @@
+syntax = "proto3";
+
+package catalog.v1;
+
+option go_package = "github.com/nexus-commerce/backend/api/gen/go/catalog/v1;catalogv1";
+
+service CatalogService {
+  rpc ListProducts(ListProductsRequest) returns (ProductsResponse);
+  rpc GetProduct(GetProductRequest) returns (Product);
+  rpc CreateProduct(CreateProductRequest) returns (Product);
+  rpc UpdateProduct(UpdateProductRequest) returns (Product);
+  rpc DeleteProduct(DeleteProductRequest) returns (DeleteProductResponse);
+  rpc CountProducts(CountProductsRequest) returns (CountProductsResponse);
+  rpc ListCategories(ListCategoriesRequest) returns (CategoriesResponse);
+  rpc GetCategory(GetCategoryRequest) returns (Category);
+  rpc CreateCategory(CreateCategoryRequest) returns (Category);
+  rpc UpdateCategory(UpdateCategoryRequest) returns (Category);
+  rpc DeleteCategory(DeleteCategoryRequest) returns (DeleteCategoryResponse);
+}
+
+message Category {
+  string id = 1;
+  string name = 2;
+  string slug = 3;
+  string description = 4;
+  string image_url = 5;
+  string created_at = 6;
+  string updated_at = 7;
+  int64 product_count = 8;
+}
+
+message Product {
+  string id = 1;
+  string name = 2;
+  string slug = 3;
+  string description = 4;
+  int64 price_cents = 5;
+  string currency = 6;
+  string image_url = 7;
+  string category_id = 8;
+  string category_name = 9;
+  string sku = 10;
+  bool featured = 11;
+  string created_at = 12;
+  string updated_at = 13;
+}
+
+message ListProductsRequest {
+  string query = 1;
+  string category_id = 2;
+  string category_slug = 3;
+  int64 min_price_cents = 4;
+  int64 max_price_cents = 5;
+  string sort = 6;
+  int32 page = 7;
+  int32 page_size = 8;
+  bool featured_only = 9;
+  repeated string ids = 10;
+}
+
+message ProductsResponse {
+  repeated Product items = 1;
+  int64 total = 2;
+  int32 page = 3;
+  int32 page_size = 4;
+}
+
+message GetProductRequest {
+  string id = 1;
+  string slug = 2;
+}
+
+message CreateProductRequest {
+  string name = 1;
+  string slug = 2;
+  string description = 3;
+  int64 price_cents = 4;
+  string currency = 5;
+  string image_url = 6;
+  string category_id = 7;
+  string sku = 8;
+  bool featured = 9;
+  int32 initial_stock = 10;
+}
+
+message UpdateProductRequest {
+  string id = 1;
+  string name = 2;
+  string slug = 3;
+  string description = 4;
+  int64 price_cents = 5;
+  string currency = 6;
+  string image_url = 7;
+  string category_id = 8;
+  string sku = 9;
+  bool featured = 10;
+}
+
+message DeleteProductRequest {
+  string id = 1;
+}
+
+message DeleteProductResponse {
+  bool success = 1;
+}
+
+message CountProductsRequest {}
+
+message CountProductsResponse {
+  int64 count = 1;
+}
+
+message ListCategoriesRequest {}
+
+message CategoriesResponse {
+  repeated Category items = 1;
+}
+
+message GetCategoryRequest {
+  string id = 1;
+  string slug = 2;
+}
+
+message CreateCategoryRequest {
+  string name = 1;
+  string slug = 2;
+  string description = 3;
+  string image_url = 4;
+}
+
+message UpdateCategoryRequest {
+  string id = 1;
+  string name = 2;
+  string slug = 3;
+  string description = 4;
+  string image_url = 5;
+}
+
+message DeleteCategoryRequest {
+  string id = 1;
+}
+
+message DeleteCategoryResponse {
+  bool success = 1;
+}

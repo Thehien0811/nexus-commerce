@@ -1,0 +1,88 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: nexus
+
+resources:
+  - ../../base
+  - hpa.yaml
+
+replicas:
+  - name: api-gateway
+    count: 3
+  - name: auth-service
+    count: 3
+  - name: user-service
+    count: 3
+  - name: catalog-service
+    count: 3
+  - name: inventory-service
+    count: 3
+  - name: cart-service
+    count: 3
+  - name: order-service
+    count: 3
+  - name: payment-service
+    count: 3
+  - name: notification-service
+    count: 3
+  - name: search-service
+    count: 3
+  - name: frontend
+    count: 3
+
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      labelSelector: "tier=backend"
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 200m
+            memory: 128Mi
+          limits:
+            cpu: "1"
+            memory: 512Mi
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: frontend
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: 200m
+            memory: 256Mi
+          limits:
+            cpu: "1"
+            memory: 1Gi
+
+images:
+  - name: ghcr.io/nexus-commerce/nexus-api-gateway
+    newTag: 1.0.0
+  - name: ghcr.io/nexus-commerce/nexus-auth-service
+    newTag: 1.0.0
+  - name: ghcr.io/nexus-commerce/nexus-user-service
+    newTag: 1.0.0
+  - name: ghcr.io/nexus-commerce/nexus-catalog-service
+    newTag: 1.0.0
+  - name: ghcr.io/nexus-commerce/nexus-inventory-service
+    newTag: 1.0.0
+  - name: ghcr.io/nexus-commerce/nexus-cart-service
+    newTag: 1.0.0
+  - name: ghcr.io/nexus-commerce/nexus-order-service
+    newTag: 1.0.0
+  - name: ghcr.io/nexus-commerce/nexus-payment-service
+    newTag: 1.0.0
+  - name: ghcr.io/nexus-commerce/nexus-notification-service
+    newTag: 1.0.0
+  - name: ghcr.io/nexus-commerce/nexus-search-service
+    newTag: 1.0.0
+  - name: ghcr.io/nexus-commerce/nexus-frontend
+    newTag: 1.0.0

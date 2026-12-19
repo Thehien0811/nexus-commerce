@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package search.v1;
+
+option go_package = "github.com/nexus-commerce/backend/api/gen/go/search/v1;searchv1";
+
+import "catalog/v1/catalog.proto";
+
+service SearchService {
+  rpc SearchProducts(SearchRequest) returns (catalog.v1.ProductsResponse);
+}
+
+message SearchRequest {
+  string query = 1;
+  string category_id = 2;
+  int64 min_price_cents = 3;
+  int64 max_price_cents = 4;
+  string sort = 5;
+  int32 page = 6;
+  int32 page_size = 7;
+}

@@ -1,0 +1,108 @@
+syntax = "proto3";
+
+package user.v1;
+
+option go_package = "github.com/nexus-commerce/backend/api/gen/go/user/v1;userv1";
+
+service UserService {
+  rpc GetProfile(GetProfileRequest) returns (Profile);
+  rpc UpdateProfile(UpdateProfileRequest) returns (Profile);
+  rpc ListAddresses(ListAddressesRequest) returns (ListAddressesResponse);
+  rpc GetAddress(GetAddressRequest) returns (Address);
+  rpc CreateAddress(CreateAddressRequest) returns (Address);
+  rpc UpdateAddress(UpdateAddressRequest) returns (Address);
+  rpc DeleteAddress(DeleteAddressRequest) returns (DeleteAddressResponse);
+  rpc SetDefaultAddress(SetDefaultAddressRequest) returns (Address);
+}
+
+message Profile {
+  string user_id = 1;
+  string email = 2;
+  string name = 3;
+  string phone = 4;
+  string created_at = 5;
+  string updated_at = 6;
+}
+
+message Address {
+  string id = 1;
+  string user_id = 2;
+  string label = 3;
+  string full_name = 4;
+  string phone = 5;
+  string line1 = 6;
+  string line2 = 7;
+  string city = 8;
+  string state = 9;
+  string postal_code = 10;
+  string country = 11;
+  bool is_default = 12;
+}
+
+message GetProfileRequest {
+  string user_id = 1;
+  string email = 2;
+  string name = 3;
+}
+
+message UpdateProfileRequest {
+  string user_id = 1;
+  string name = 2;
+  string phone = 3;
+}
+
+message ListAddressesRequest {
+  string user_id = 1;
+}
+
+message ListAddressesResponse {
+  repeated Address addresses = 1;
+}
+
+message GetAddressRequest {
+  string user_id = 1;
+  string address_id = 2;
+}
+
+message CreateAddressRequest {
+  string user_id = 1;
+  string label = 2;
+  string full_name = 3;
+  string phone = 4;
+  string line1 = 5;
+  string line2 = 6;
+  string city = 7;
+  string state = 8;
+  string postal_code = 9;
+  string country = 10;
+  bool is_default = 11;
+}
+
+message UpdateAddressRequest {
+  string user_id = 1;
+  string address_id = 2;
+  string label = 3;
+  string full_name = 4;
+  string phone = 5;
+  string line1 = 6;
+  string line2 = 7;
+  string city = 8;
+  string state = 9;
+  string postal_code = 10;
+  string country = 11;
+  bool is_default = 12;
+}
+
+message DeleteAddressRequest {
+  string user_id = 1;
+  string address_id = 2;
+}
+
+message DeleteAddressResponse {
+  bool success = 1;
+}
+
+message SetDefaultAddressRequest {
+  string user_id = 1;
+  string address_id = 2;
+}

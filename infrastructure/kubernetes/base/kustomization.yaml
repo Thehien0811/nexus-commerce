@@ -1,0 +1,29 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - service-accounts.yaml
+  - configmap.yaml
+  - secret.yaml
+  - postgres.yaml
+  - redis.yaml
+  - nats.yaml
+  - auth-service.yaml
+  - user-service.yaml
+  - catalog-service.yaml
+  - inventory-service.yaml
+  - cart-service.yaml
+  - order-service.yaml
+  - payment-service.yaml
+  - notification-service.yaml
+  - search-service.yaml
+  - api-gateway.yaml
+  - frontend.yaml
+  - ingress.yaml
+
+labels:
+  - pairs:
+      app.kubernetes.io/name: nexus-commerce
+    includeSelectors: true
+    includeTemplates: true

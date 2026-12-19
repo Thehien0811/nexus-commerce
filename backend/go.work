@@ -1,0 +1,16 @@
+go 1.26.0
+
+use (
+	./api
+	./pkg
+	./services/api-gateway
+	./services/auth-service
+	./services/cart-service
+	./services/catalog-service
+	./services/inventory-service
+	./services/notification-service
+	./services/order-service
+	./services/payment-service
+	./services/search-service
+	./services/user-service
+)

@@ -1,0 +1,9 @@
+.git
+**/node_modules
+**/.next
+**/*.test
+bin/
+coverage.out
+*.log
+services/*/*-service
+services/api-gateway/api-gateway

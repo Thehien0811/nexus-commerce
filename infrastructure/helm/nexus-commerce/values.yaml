@@ -1,0 +1,294 @@
+global:
+  namespace: nexus
+  imageRegistry: ghcr.io/nexus-commerce
+  imageTag: latest
+  imagePullPolicy: IfNotPresent
+
+config:
+  SEED_DEMO_DATA: "true"
+  REDIS_URL: redis://redis:6379/0
+  NATS_URL: nats://nats:4222
+  CORS_ALLOWED_ORIGINS: "http://localhost:3000,https://nexus.local"
+  OPENAPI_FILE: /app/api/openapi/nexus.yaml
+  AUTH_GRPC_ADDR: auth-service:9101
+  USER_GRPC_ADDR: user-service:9102
+  CATALOG_GRPC_ADDR: catalog-service:9103
+  INVENTORY_GRPC_ADDR: inventory-service:9104
+  CART_GRPC_ADDR: cart-service:9105
+  ORDER_GRPC_ADDR: order-service:9106
+  PAYMENT_GRPC_ADDR: payment-service:9107
+  NOTIFICATION_GRPC_ADDR: notification-service:9108
+  SEARCH_GRPC_ADDR: search-service:9109
+
+# Replace via --set / external secret manager in production.
+secrets:
+  JWT_SECRET: change-me-in-production
+  POSTGRES_USER: nexus
+  POSTGRES_PASSWORD: nexus
+  POSTGRES_DB: nexus
+  DATABASE_URL: postgres://nexus:nexus@postgres:5432/nexus?sslmode=disable
+  ADMIN_EMAIL: admin@nexus.local
+  ADMIN_PASSWORD: admin12345
+  ADMIN_NAME: Nexus Admin
+
+infra:
+  postgres:
+    enabled: true
+    image: postgres:16-alpine
+    storage: 5Gi
+  redis:
+    enabled: true
+    image: redis:7-alpine
+  nats:
+    enabled: true
+    image: nats:2.10-alpine
+
+frontend:
+  enabled: true
+  replicas: 2
+  image: nexus-frontend
+  servicePort: 3000
+  env:
+    NODE_ENV: production
+    PORT: "3000"
+    HOSTNAME: 0.0.0.0
+    API_GATEWAY_URL: http://api-gateway:8080
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+
+services:
+  api-gateway:
+    image: nexus-api-gateway
+    replicas: 2
+    httpPort: 8080
+    grpcPort: 0
+    env:
+      PORT: "8080"
+    secretEnv: {}
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    autoscaling:
+      enabled: false
+      minReplicas: 2
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 70
+
+  auth-service:
+    image: nexus-auth-service
+    replicas: 2
+    httpPort: 9001
+    grpcPort: 9101
+    env:
+      HTTP_PORT: "9001"
+      GRPC_PORT: "9101"
+      DATABASE_NAME: nexus_auth
+    secretEnv:
+      DATABASE_URL: DATABASE_URL
+      JWT_SECRET: JWT_SECRET
+      ADMIN_EMAIL: ADMIN_EMAIL
+      ADMIN_PASSWORD: ADMIN_PASSWORD
+      ADMIN_NAME: ADMIN_NAME
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    autoscaling:
+      enabled: false
+
+  user-service:
+    image: nexus-user-service
+    replicas: 2
+    httpPort: 9002
+    grpcPort: 9102
+    env:
+      HTTP_PORT: "9002"
+      GRPC_PORT: "9102"
+      DATABASE_NAME: nexus_user
+    secretEnv:
+      DATABASE_URL: DATABASE_URL
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    autoscaling:
+      enabled: false
+
+  catalog-service:
+    image: nexus-catalog-service
+    replicas: 2
+    httpPort: 9003
+    grpcPort: 9103
+    env:
+      HTTP_PORT: "9003"
+      GRPC_PORT: "9103"
+      DATABASE_NAME: nexus_catalog
+    secretEnv:
+      DATABASE_URL: DATABASE_URL
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    autoscaling:
+      enabled: false
+      minReplicas: 2
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 70
+
+  inventory-service:
+    image: nexus-inventory-service
+    replicas: 2
+    httpPort: 9004
+    grpcPort: 9104
+    env:
+      HTTP_PORT: "9004"
+      GRPC_PORT: "9104"
+      DATABASE_NAME: nexus_inventory
+    secretEnv:
+      DATABASE_URL: DATABASE_URL
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    autoscaling:
+      enabled: false
+
+  cart-service:
+    image: nexus-cart-service
+    replicas: 2
+    httpPort: 9005
+    grpcPort: 9105
+    env:
+      HTTP_PORT: "9005"
+      GRPC_PORT: "9105"
+    secretEnv: {}
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    autoscaling:
+      enabled: false
+
+  order-service:
+    image: nexus-order-service
+    replicas: 2
+    httpPort: 9006
+    grpcPort: 9106
+    env:
+      HTTP_PORT: "9006"
+      GRPC_PORT: "9106"
+      DATABASE_NAME: nexus_order
+    secretEnv:
+      DATABASE_URL: DATABASE_URL
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    autoscaling:
+      enabled: false
+
+  payment-service:
+    image: nexus-payment-service
+    replicas: 2
+    httpPort: 9007
+    grpcPort: 9107
+    env:
+      HTTP_PORT: "9007"
+      GRPC_PORT: "9107"
+      DATABASE_NAME: nexus_payment
+    secretEnv:
+      DATABASE_URL: DATABASE_URL
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    autoscaling:
+      enabled: false
+
+  notification-service:
+    image: nexus-notification-service
+    replicas: 2
+    httpPort: 9008
+    grpcPort: 9108
+    env:
+      HTTP_PORT: "9008"
+      GRPC_PORT: "9108"
+      DATABASE_NAME: nexus_notification
+    secretEnv:
+      DATABASE_URL: DATABASE_URL
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    autoscaling:
+      enabled: false
+
+  search-service:
+    image: nexus-search-service
+    replicas: 2
+    httpPort: 9009
+    grpcPort: 9109
+    env:
+      HTTP_PORT: "9009"
+      GRPC_PORT: "9109"
+    secretEnv: {}
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    autoscaling:
+      enabled: false
+
+ingress:
+  enabled: true
+  className: nginx
+  storefrontHost: nexus.local
+  apiHost: api.nexus.local
+
+istio:
+  enabled: false
+
+serviceAccount:
+  create: true
+  name: nexus-app

@@ -1,0 +1,161 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	inventoryv1 "github.com/nexus-commerce/backend/api/gen/go/inventory/v1"
+	"github.com/nexus-commerce/backend/pkg/events"
+	"github.com/nexus-commerce/backend/pkg/seed"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+type InventoryServer struct {
+	inventoryv1.UnimplementedInventoryServiceServer
+	store Store
+	bus   events.Bus
+}
+
+func NewInventoryServer(store Store, bus events.Bus) *InventoryServer {
+	return &InventoryServer{store: store, bus: bus}
+}
+
+func toProtoItem(it Item) *inventoryv1.InventoryItem {
+	return &inventoryv1.InventoryItem{
+		ProductId:         it.ProductID,
+		Sku:               it.SKU,
+		Quantity:          it.Quantity,
+		Reserved:          it.Reserved,
+		Available:         it.Available(),
+		LowStockThreshold: it.LowStockThreshold,
+		UpdatedAt:         it.UpdatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+func (s *InventoryServer) emit(ctx context.Context, subject string, data map[string]any) {
+	if s.bus == nil {
+		return
+	}
+	_ = s.bus.Publish(ctx, subject, events.Event{Data: data})
+}
+
+func (s *InventoryServer) GetStock(ctx context.Context, req *inventoryv1.GetStockRequest) (*inventoryv1.InventoryItem, error) {
+	it, err := s.store.Get(ctx, req.GetProductId())
+	if err != nil {
+		if errors.Is(err, errNotFound) {
+			return nil, status.Error(codes.NotFound, "stock record not found")
+		}
+		return nil, status.Error(codes.Internal, "failed to load stock")
+	}
+	return toProtoItem(it), nil
+}
+
+func (s *InventoryServer) GetStockBatch(ctx context.Context, req *inventoryv1.GetStockBatchRequest) (*inventoryv1.GetStockBatchResponse, error) {
+	items, err := s.store.GetBatch(ctx, req.GetProductIds())
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to load stock")
+	}
+	out := make([]*inventoryv1.InventoryItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, toProtoItem(it))
+	}
+	return &inventoryv1.GetStockBatchResponse{Items: out}, nil
+}
+
+func (s *InventoryServer) SetStock(ctx context.Context, req *inventoryv1.SetStockRequest) (*inventoryv1.InventoryItem, error) {
+	if req.GetProductId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "product id required")
+	}
+	threshold := req.GetLowStockThreshold()
+	if threshold <= 0 {
+		threshold = 5
+	}
+	it, err := s.store.Set(ctx, Item{
+		ProductID: req.GetProductId(), SKU: req.GetSku(), Quantity: req.GetQuantity(), LowStockThreshold: threshold,
+	})
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	s.emit(ctx, "inventory.updated", map[string]any{"product_id": it.ProductID, "stock": it.Available()})
+	if it.Low() {
+		s.emit(ctx, "inventory.low", map[string]any{"product_id": it.ProductID, "sku": it.SKU, "stock": it.Available()})
+	}
+	return toProtoItem(it), nil
+}
+
+func (s *InventoryServer) ReserveStock(ctx context.Context, req *inventoryv1.ReserveStockRequest) (*inventoryv1.ReserveStockResponse, error) {
+	it, err := s.store.Reserve(ctx, req.GetProductId(), req.GetQuantity())
+	if err != nil {
+		return &inventoryv1.ReserveStockResponse{Success: false, Message: "insufficient stock"}, nil
+	}
+	s.emit(ctx, "inventory.updated", map[string]any{"product_id": it.ProductID, "stock": it.Available(), "order_id": req.GetOrderId()})
+	if it.Low() {
+		s.emit(ctx, "inventory.low", map[string]any{"product_id": it.ProductID, "sku": it.SKU, "stock": it.Available()})
+	}
+	return &inventoryv1.ReserveStockResponse{Success: true, Available: it.Available()}, nil
+}
+
+func (s *InventoryServer) ReleaseStock(ctx context.Context, req *inventoryv1.ReleaseStockRequest) (*inventoryv1.ReleaseStockResponse, error) {
+	it, err := s.store.Release(ctx, req.GetProductId(), req.GetQuantity())
+	if err != nil {
+		return &inventoryv1.ReleaseStockResponse{Success: false}, nil
+	}
+	s.emit(ctx, "inventory.updated", map[string]any{"product_id": it.ProductID, "stock": it.Available(), "order_id": req.GetOrderId()})
+	return &inventoryv1.ReleaseStockResponse{Success: true}, nil
+}
+
+func (s *InventoryServer) ListInventory(ctx context.Context, req *inventoryv1.ListInventoryRequest) (*inventoryv1.ListInventoryResponse, error) {
+	page, size := int(req.GetPage()), int(req.GetPageSize())
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 {
+		size = 20
+	}
+	items, total, err := s.store.List(ctx, page, size, req.GetLowStockOnly(), req.GetQuery())
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to list inventory")
+	}
+	out := make([]*inventoryv1.InventoryItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, toProtoItem(it))
+	}
+	return &inventoryv1.ListInventoryResponse{Items: out, Total: total, Page: int32(page), PageSize: int32(size)}, nil
+}
+
+func (s *InventoryServer) LowStockCount(ctx context.Context, _ *inventoryv1.LowStockCountRequest) (*inventoryv1.LowStockCountResponse, error) {
+	n, err := s.store.LowStockCount(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to count low stock")
+	}
+	return &inventoryv1.LowStockCountResponse{Count: n}, nil
+}
+
+func (s *InventoryServer) DeleteStock(ctx context.Context, req *inventoryv1.DeleteStockRequest) (*inventoryv1.DeleteStockResponse, error) {
+	if err := s.store.Delete(ctx, req.GetProductId()); err != nil {
+		return nil, status.Error(codes.Internal, "failed to delete stock")
+	}
+	return &inventoryv1.DeleteStockResponse{Success: true}, nil
+}
+
+func SeedInventory(ctx context.Context, store Store) (int, error) {
+	items, total, err := store.List(ctx, 1, 1, false, "")
+	if err != nil {
+		return 0, err
+	}
+	if total > 0 || len(items) > 0 {
+		return 0, nil
+	}
+	count := 0
+	for _, p := range seed.Products {
+		if _, err := store.Set(ctx, Item{
+			ProductID: p.ID, SKU: p.SKU, Quantity: p.Stock, LowStockThreshold: p.Threshold,
+		}); err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
+}

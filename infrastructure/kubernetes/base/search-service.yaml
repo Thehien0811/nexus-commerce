@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: search-service
+  namespace: nexus
+  labels:
+    app: search-service
+    tier: backend
+    mesh: nexus
+    app.kubernetes.io/part-of: nexus-commerce
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: search-service
+  template:
+    metadata:
+      labels:
+        app: search-service
+        tier: backend
+        mesh: nexus
+        sidecar.istio.io/inject: "true"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9009"
+    spec:
+      serviceAccountName: search-service
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: search-service
+          image: ghcr.io/nexus-commerce/nexus-search-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 9009
+            - name: grpc
+              containerPort: 9109
+          envFrom:
+            - configMapRef:
+                name: nexus-config
+          env:
+            - name: HTTP_PORT
+              value: "9009"
+            - name: GRPC_PORT
+              value: "9109"
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: search-service
+  namespace: nexus
+  labels:
+    app: search-service
+spec:
+  selector:
+    app: search-service
+  ports:
+    - name: http
+      port: 9009
+      targetPort: http
+    - name: grpc
+      port: 9109
+      targetPort: grpc

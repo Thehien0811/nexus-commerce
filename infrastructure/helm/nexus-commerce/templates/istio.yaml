@@ -1,0 +1,86 @@
+{{- if .Values.istio.enabled }}
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: {{ include "nexus.namespace" . }}
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-mesh-internal
+  namespace: {{ include "nexus.namespace" . }}
+spec:
+  selector:
+    matchLabels:
+      mesh: nexus
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/{{ include "nexus.namespace" . }}/sa/{{ include "nexus.serviceAccountName" . }}
+              - cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: nexus-mtls
+  namespace: {{ include "nexus.namespace" . }}
+spec:
+  host: "*.{{ include "nexus.namespace" . }}.svc.cluster.local"
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+---
+apiVersion: networking.istio.io/v1beta1
+kind: Gateway
+metadata:
+  name: nexus-gateway
+  namespace: {{ include "nexus.namespace" . }}
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      hosts:
+        - {{ .Values.ingress.storefrontHost | quote }}
+        - {{ .Values.ingress.apiHost | quote }}
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: nexus
+  namespace: {{ include "nexus.namespace" . }}
+spec:
+  hosts:
+    - {{ .Values.ingress.storefrontHost | quote }}
+    - {{ .Values.ingress.apiHost | quote }}
+  gateways:
+    - nexus-gateway
+  http:
+    - name: api
+      match:
+        - authority:
+            exact: {{ .Values.ingress.apiHost }}
+      route:
+        - destination:
+            host: api-gateway.{{ include "nexus.namespace" . }}.svc.cluster.local
+            port:
+              number: {{ (index .Values.services "api-gateway").httpPort }}
+    - name: storefront
+      match:
+        - authority:
+            exact: {{ .Values.ingress.storefrontHost }}
+      route:
+        - destination:
+            host: frontend.{{ include "nexus.namespace" . }}.svc.cluster.local
+            port:
+              number: {{ .Values.frontend.servicePort }}
+{{- end }}

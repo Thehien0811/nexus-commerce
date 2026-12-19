@@ -1,0 +1,66 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: nexus
+
+resources:
+  - ../../base
+
+replicas:
+  - name: api-gateway
+    count: 1
+  - name: auth-service
+    count: 1
+  - name: user-service
+    count: 1
+  - name: catalog-service
+    count: 1
+  - name: inventory-service
+    count: 1
+  - name: cart-service
+    count: 1
+  - name: order-service
+    count: 1
+  - name: payment-service
+    count: 1
+  - name: notification-service
+    count: 1
+  - name: search-service
+    count: 1
+  - name: frontend
+    count: 1
+
+images:
+  - name: ghcr.io/nexus-commerce/nexus-api-gateway
+    newTag: dev
+  - name: ghcr.io/nexus-commerce/nexus-auth-service
+    newTag: dev
+  - name: ghcr.io/nexus-commerce/nexus-user-service
+    newTag: dev
+  - name: ghcr.io/nexus-commerce/nexus-catalog-service
+    newTag: dev
+  - name: ghcr.io/nexus-commerce/nexus-inventory-service
+    newTag: dev
+  - name: ghcr.io/nexus-commerce/nexus-cart-service
+    newTag: dev
+  - name: ghcr.io/nexus-commerce/nexus-order-service
+    newTag: dev
+  - name: ghcr.io/nexus-commerce/nexus-payment-service
+    newTag: dev
+  - name: ghcr.io/nexus-commerce/nexus-notification-service
+    newTag: dev
+  - name: ghcr.io/nexus-commerce/nexus-search-service
+    newTag: dev
+  - name: ghcr.io/nexus-commerce/nexus-frontend
+    newTag: dev
+
+patches:
+  - target:
+      group: networking.k8s.io
+      version: v1
+      kind: Ingress
+      name: nexus-ingress
+    patch: |-
+      - op: replace
+        path: /spec/ingressClassName
+        value: traefik

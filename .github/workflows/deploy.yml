@@ -1,0 +1,224 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["Docker Build & Publish"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target Kustomize overlay"
+        type: choice
+        default: production
+        options:
+          - local
+          - production
+      component:
+        description: "Component to release"
+        type: choice
+        default: all
+        options:
+          - all
+          - backend
+          - frontend
+      image_tag:
+        description: "Image tag to deploy (defaults to the built workflow SHA)"
+        type: string
+        default: ""
+      strategy:
+        description: "Deployment strategy for full-stack manual deploys"
+        type: choice
+        default: kustomize
+        options:
+          - kustomize
+          - helm
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }}
+  cancel-in-progress: false
+
+env:
+  NAMESPACE: nexus
+  BACKEND_SERVICES: >-
+    api-gateway auth-service user-service catalog-service inventory-service
+    cart-service order-service payment-service notification-service search-service
+
+jobs:
+  detect:
+    name: Detect release changes
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      infra: ${{ steps.filter.outputs.infra }}
+      image_tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Resolve comparison base
+        id: base
+        if: github.event_name == 'workflow_run'
+        run: echo "sha=$(git rev-parse HEAD^)" >> "$GITHUB_OUTPUT"
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          base: ${{ steps.base.outputs.sha }}
+          filters: |
+            backend:
+              - 'backend/**'
+              - 'infrastructure/kubernetes/**'
+              - 'infrastructure/docker/backend.Dockerfile'
+            frontend:
+              - 'frontend/**'
+              - 'infrastructure/kubernetes/**'
+              - 'infrastructure/docker/frontend.Dockerfile'
+            infra:
+              - 'infrastructure/kubernetes/**'
+              - 'infrastructure/istio/**'
+              - 'infrastructure/helm/**'
+
+      - name: Resolve image tag
+        id: tag
+        run: |
+          if [ -n "${{ inputs.image_tag }}" ]; then
+            tag="${{ inputs.image_tag }}"
+          elif [ "${{ github.event_name }}" = "workflow_run" ]; then
+            tag="sha-${{ github.event.workflow_run.head_sha }}"
+          else
+            tag="latest"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  deploy-backend:
+    name: Deploy backend services
+    needs: detect
+    if: |
+      needs.detect.result == 'success' && (
+        (github.event_name == 'workflow_run' && (needs.detect.outputs.backend == 'true' || needs.detect.outputs.infra == 'true')) ||
+        (github.event_name == 'workflow_dispatch' && (inputs.component == 'all' || inputs.component == 'backend') && inputs.strategy == 'kustomize')
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: latest
+
+      - name: Configure cluster access
+        env:
+          KUBE_CONFIG_B64: ${{ secrets.KUBE_CONFIG_B64 }}
+        run: |
+          if [ -z "$KUBE_CONFIG_B64" ]; then
+            echo "KUBE_CONFIG_B64 secret is not configured" >&2
+            exit 1
+          fi
+          echo "$KUBE_CONFIG_B64" | base64 -d > "$RUNNER_TEMP/kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+
+      - name: Apply manifests and roll out backend
+        env:
+          DEPLOY_ENV: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }}
+          IMAGE_TAG: ${{ needs.detect.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          owner="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          registry="ghcr.io/$owner"
+          if ! kubectl -n "$NAMESPACE" get deployment api-gateway >/dev/null 2>&1; then
+            kubectl apply -k "infrastructure/kubernetes/overlays/$DEPLOY_ENV"
+          fi
+          for svc in $BACKEND_SERVICES; do
+            kubectl -n "$NAMESPACE" set image "deployment/$svc" "$svc=$registry/nexus-$svc:$IMAGE_TAG"
+            kubectl -n "$NAMESPACE" rollout status "deployment/$svc" --timeout=180s
+          done
+
+  deploy-frontend:
+    name: Deploy storefront
+    needs: detect
+    if: |
+      needs.detect.result == 'success' && (
+        (github.event_name == 'workflow_run' && (needs.detect.outputs.frontend == 'true' || needs.detect.outputs.infra == 'true')) ||
+        (github.event_name == 'workflow_dispatch' && (inputs.component == 'all' || inputs.component == 'frontend') && inputs.strategy == 'kustomize')
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: latest
+
+      - name: Configure cluster access
+        env:
+          KUBE_CONFIG_B64: ${{ secrets.KUBE_CONFIG_B64 }}
+        run: |
+          if [ -z "$KUBE_CONFIG_B64" ]; then
+            echo "KUBE_CONFIG_B64 secret is not configured" >&2
+            exit 1
+          fi
+          echo "$KUBE_CONFIG_B64" | base64 -d > "$RUNNER_TEMP/kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+
+      - name: Apply manifests and roll out frontend
+        env:
+          DEPLOY_ENV: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }}
+          IMAGE_TAG: ${{ needs.detect.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          owner="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          registry="ghcr.io/$owner"
+          if ! kubectl -n "$NAMESPACE" get deployment frontend >/dev/null 2>&1; then
+            kubectl apply -k "infrastructure/kubernetes/overlays/$DEPLOY_ENV"
+          fi
+          kubectl -n "$NAMESPACE" set image deployment/frontend "frontend=$registry/nexus-frontend:$IMAGE_TAG"
+          kubectl -n "$NAMESPACE" rollout status deployment/frontend --timeout=180s
+
+  deploy-helm:
+    name: Deploy with Helm
+    needs: detect
+    if: github.event_name == 'workflow_dispatch' && inputs.strategy == 'helm'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+
+      - name: Configure cluster access
+        env:
+          KUBE_CONFIG_B64: ${{ secrets.KUBE_CONFIG_B64 }}
+        run: |
+          if [ -z "$KUBE_CONFIG_B64" ]; then
+            echo "KUBE_CONFIG_B64 secret is not configured" >&2
+            exit 1
+          fi
+          echo "$KUBE_CONFIG_B64" | base64 -d > "$RUNNER_TEMP/kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+
+      - name: Helm upgrade
+        env:
+          IMAGE_TAG: ${{ needs.detect.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          owner="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          helm upgrade --install nexus-commerce infrastructure/helm/nexus-commerce \
+            --namespace "$NAMESPACE" \
+            --create-namespace \
+            --values infrastructure/helm/nexus-commerce/values-production.yaml \
+            --set global.imageRegistry="ghcr.io/$owner" \
+            --set global.imageTag="$IMAGE_TAG" \
+            --wait --timeout 10m

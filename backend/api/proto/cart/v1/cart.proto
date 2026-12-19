@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package cart.v1;
+
+option go_package = "github.com/nexus-commerce/backend/api/gen/go/cart/v1;cartv1";
+
+service CartService {
+  rpc GetCart(GetCartRequest) returns (Cart);
+  rpc AddItem(AddItemRequest) returns (Cart);
+  rpc UpdateItem(UpdateItemRequest) returns (Cart);
+  rpc RemoveItem(RemoveItemRequest) returns (Cart);
+  rpc ClearCart(ClearCartRequest) returns (Cart);
+}
+
+message CartItem {
+  string id = 1;
+  string product_id = 2;
+  string name = 3;
+  string slug = 4;
+  string image_url = 5;
+  int64 price_cents = 6;
+  int32 quantity = 7;
+  int64 line_total_cents = 8;
+  int32 stock = 9;
+  string sku = 10;
+}
+
+message Cart {
+  string id = 1;
+  repeated CartItem items = 2;
+  int64 subtotal_cents = 3;
+  int32 item_count = 4;
+}
+
+message GetCartRequest {
+  string cart_id = 1;
+  string user_id = 2;
+}
+
+message AddItemRequest {
+  string cart_id = 1;
+  string user_id = 2;
+  string product_id = 3;
+  int32 quantity = 4;
+}
+
+message UpdateItemRequest {
+  string cart_id = 1;
+  string user_id = 2;
+  string item_id = 3;
+  int32 quantity = 4;
+}
+
+message RemoveItemRequest {
+  string cart_id = 1;
+  string user_id = 2;
+  string item_id = 3;
+}
+
+message ClearCartRequest {
+  string cart_id = 1;
+  string user_id = 2;
+}
