@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -41,10 +42,57 @@ func (b *captureBus) count(subject string) int {
 	return n
 }
 
+type fakeReservationGate struct {
+	available    map[string]int32
+	holds        map[string]int32
+	invalidated  int
+	reserveError error
+}
+
+func (g *fakeReservationGate) Reserve(_ context.Context, orderID, productID string, quantity, initial int32) (bool, error) {
+	if g.reserveError != nil {
+		return false, g.reserveError
+	}
+	if g.available == nil {
+		g.available = map[string]int32{}
+	}
+	if g.holds == nil {
+		g.holds = map[string]int32{}
+	}
+	if _, ok := g.available[productID]; !ok {
+		g.available[productID] = initial
+	}
+	reservationKey := productID + "/" + orderID
+	if prior, ok := g.holds[reservationKey]; ok {
+		return prior == quantity, nil
+	}
+	if g.available[productID] < quantity {
+		return false, nil
+	}
+	g.available[productID] -= quantity
+	g.holds[reservationKey] = quantity
+	return true, nil
+}
+
+func (g *fakeReservationGate) Release(_ context.Context, orderID, productID string, _ int32) error {
+	key := productID + "/" + orderID
+	if held, ok := g.holds[key]; ok {
+		g.available[productID] += held
+		delete(g.holds, key)
+	}
+	return nil
+}
+
+func (g *fakeReservationGate) Invalidate(_ context.Context, productID string) error {
+	delete(g.available, productID)
+	g.invalidated++
+	return nil
+}
+
 func TestInventoryReserveReleaseAndLowStockEvent(t *testing.T) {
 	store := testInventoryStore{}
 	bus := &captureBus{}
-	srv := NewInventoryServer(store, bus)
+	srv := NewInventoryServer(store, bus, nil, nil)
 	ctx := context.Background()
 
 	item, err := srv.SetStock(ctx, &inventoryv1.SetStockRequest{
@@ -105,7 +153,7 @@ func TestInventoryReserveReleaseAndLowStockEvent(t *testing.T) {
 
 func TestInventoryListAndLowStockCount(t *testing.T) {
 	store := testInventoryStore{}
-	srv := NewInventoryServer(store, nil)
+	srv := NewInventoryServer(store, nil, nil, nil)
 	ctx := context.Background()
 	_, _ = srv.SetStock(ctx, &inventoryv1.SetStockRequest{ProductId: "p1", Sku: "A-1", Quantity: 10, LowStockThreshold: 2})
 	_, _ = srv.SetStock(ctx, &inventoryv1.SetStockRequest{ProductId: "p2", Sku: "B-2", Quantity: 1, LowStockThreshold: 2})
@@ -121,5 +169,28 @@ func TestInventoryListAndLowStockCount(t *testing.T) {
 	search, err := srv.ListInventory(ctx, &inventoryv1.ListInventoryRequest{Query: "a-1"})
 	if err != nil || len(search.Items) != 1 || search.Items[0].ProductId != "p1" {
 		t.Fatalf("search list: %+v %v", search, err)
+	}
+}
+
+func TestReserveUsesPostgresWhenRedisGateIsStaleOrUnavailable(t *testing.T) {
+	ctx := context.Background()
+	store := testInventoryStore{"p1": {ProductID: "p1", Quantity: 3}}
+	gate := &fakeReservationGate{available: map[string]int32{"p1": 1}}
+	srv := NewInventoryServer(store, nil, gate, nil)
+	res, err := srv.ReserveStock(ctx, &inventoryv1.ReserveStockRequest{OrderId: "o1", ProductId: "p1", Quantity: 2})
+	if err != nil || !res.GetSuccess() || gate.invalidated != 1 {
+		t.Fatalf("stale Redis denial should defer to PostgreSQL and invalidate cache: %+v err=%v invalidated=%d", res, err, gate.invalidated)
+	}
+	res, err = srv.ReserveStock(ctx, &inventoryv1.ReserveStockRequest{OrderId: "o2", ProductId: "p1", Quantity: 2})
+	if err != nil || res.GetSuccess() {
+		t.Fatalf("PostgreSQL should reject an oversell after stale cache fallback: %+v err=%v", res, err)
+	}
+
+	store = testInventoryStore{"p2": {ProductID: "p2", Quantity: 4}}
+	gate = &fakeReservationGate{reserveError: errors.New("redis unavailable")}
+	srv = NewInventoryServer(store, nil, gate, nil)
+	res, err = srv.ReserveStock(ctx, &inventoryv1.ReserveStockRequest{OrderId: "o3", ProductId: "p2", Quantity: 3})
+	if err != nil || !res.GetSuccess() || gate.invalidated != 1 {
+		t.Fatalf("Redis failure should use PostgreSQL: %+v err=%v invalidated=%d", res, err, gate.invalidated)
 	}
 }

@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	inventoryv1 "github.com/nexus-commerce/backend/api/gen/go/inventory/v1"
@@ -17,10 +18,26 @@ type InventoryServer struct {
 	inventoryv1.UnimplementedInventoryServiceServer
 	store Store
 	bus   events.Bus
+	gate  ReservationGate
+	log   *slog.Logger
 }
 
-func NewInventoryServer(store Store, bus events.Bus) *InventoryServer {
-	return &InventoryServer{store: store, bus: bus}
+type ReservationGate interface {
+	Reserve(context.Context, string, string, int32, int32) (bool, error)
+	Release(context.Context, string, string, int32) error
+	Invalidate(context.Context, string) error
+}
+
+func NewInventoryServer(store Store, bus events.Bus, gate ReservationGate, log *slog.Logger) *InventoryServer {
+	return &InventoryServer{store: store, bus: bus, gate: gate, log: log}
+}
+
+func (s *InventoryServer) invalidateGate(ctx context.Context, productID string) {
+	if s.gate != nil {
+		if err := s.gate.Invalidate(ctx, productID); err != nil && s.log != nil {
+			s.log.Warn("redis_inventory_cache_invalidate_failed", "product_id", productID, "error", err)
+		}
+	}
 }
 
 func toProtoItem(it Item) *inventoryv1.InventoryItem {
@@ -79,6 +96,7 @@ func (s *InventoryServer) SetStock(ctx context.Context, req *inventoryv1.SetStoc
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	s.invalidateGate(ctx, it.ProductID)
 	s.emit(ctx, "inventory.updated", map[string]any{"product_id": it.ProductID, "stock": it.Available()})
 	if it.Low() {
 		s.emit(ctx, "inventory.low", map[string]any{"product_id": it.ProductID, "sku": it.SKU, "stock": it.Available()})
@@ -87,8 +105,32 @@ func (s *InventoryServer) SetStock(ctx context.Context, req *inventoryv1.SetStoc
 }
 
 func (s *InventoryServer) ReserveStock(ctx context.Context, req *inventoryv1.ReserveStockRequest) (*inventoryv1.ReserveStockResponse, error) {
+	if req.GetOrderId() == "" || req.GetProductId() == "" || req.GetQuantity() <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "order id, product id, and positive quantity are required")
+	}
+	gateAttempted, gateAllowed := false, false
+	if s.gate != nil {
+		if current, getErr := s.store.Get(ctx, req.GetProductId()); getErr == nil {
+			allowed, gateErr := s.gate.Reserve(ctx, req.GetOrderId(), req.GetProductId(), req.GetQuantity(), current.Available())
+			gateAttempted = true
+			if errors.Is(gateErr, domain.ErrReservationConflict) {
+				return nil, status.Error(codes.FailedPrecondition, "reservation conflicts with existing order reservation")
+			}
+			if gateErr == nil {
+				gateAllowed = allowed
+			} else if s.log != nil {
+				s.log.Warn("redis_inventory_gate_failed_using_postgres", "product_id", req.GetProductId(), "error", gateErr)
+			}
+		}
+	}
 	it, err := s.store.Reserve(ctx, req.GetOrderId(), req.GetProductId(), req.GetQuantity())
 	if err != nil {
+		if gateAttempted {
+			if cleanupErr := s.gate.Release(ctx, req.GetOrderId(), req.GetProductId(), req.GetQuantity()); cleanupErr != nil && s.log != nil {
+				s.log.Warn("redis_inventory_hold_cleanup_failed", "order_id", req.GetOrderId(), "product_id", req.GetProductId(), "error", cleanupErr)
+			}
+			s.invalidateGate(ctx, req.GetProductId())
+		}
 		if errors.Is(err, domain.ErrInsufficientStock) || errors.Is(err, errNotFound) {
 			return &inventoryv1.ReserveStockResponse{Success: false, Message: "insufficient stock"}, nil
 		}
@@ -96,6 +138,11 @@ func (s *InventoryServer) ReserveStock(ctx context.Context, req *inventoryv1.Res
 			return nil, status.Error(codes.FailedPrecondition, "reservation conflicts with existing order reservation")
 		}
 		return nil, status.Error(codes.Unavailable, "inventory reservation could not be persisted")
+	}
+	if s.gate != nil && (!gateAttempted || !gateAllowed) {
+		// PostgreSQL accepted a reservation that the cache could not admit.
+		// Drop only the counter so the next Lua call initializes from durable stock.
+		s.invalidateGate(ctx, req.GetProductId())
 	}
 	s.emit(ctx, "inventory.updated", map[string]any{"product_id": it.ProductID, "stock": it.Available(), "order_id": req.GetOrderId()})
 	if it.Low() {
@@ -105,12 +152,21 @@ func (s *InventoryServer) ReserveStock(ctx context.Context, req *inventoryv1.Res
 }
 
 func (s *InventoryServer) ReleaseStock(ctx context.Context, req *inventoryv1.ReleaseStockRequest) (*inventoryv1.ReleaseStockResponse, error) {
-	it, err := s.store.Release(ctx, req.GetOrderId(), req.GetProductId(), req.GetQuantity())
+	it, hasReservation, err := s.store.Release(ctx, req.GetOrderId(), req.GetProductId(), req.GetQuantity())
 	if err != nil {
 		if errors.Is(err, errNotFound) {
 			return nil, status.Error(codes.NotFound, "stock record not found")
 		}
 		return nil, status.Error(codes.Unavailable, "inventory release could not be persisted")
+	}
+	if s.gate != nil {
+		if hasReservation {
+			if err := s.gate.Release(ctx, req.GetOrderId(), req.GetProductId(), req.GetQuantity()); err != nil && s.log != nil {
+				s.log.Warn("redis_inventory_release_cache_failed", "order_id", req.GetOrderId(), "product_id", req.GetProductId(), "error", err)
+			}
+		} else {
+			s.invalidateGate(ctx, req.GetProductId())
+		}
 	}
 	s.emit(ctx, "inventory.updated", map[string]any{"product_id": it.ProductID, "stock": it.Available(), "order_id": req.GetOrderId()})
 	return &inventoryv1.ReleaseStockResponse{Success: true}, nil
@@ -147,6 +203,7 @@ func (s *InventoryServer) DeleteStock(ctx context.Context, req *inventoryv1.Dele
 	if err := s.store.Delete(ctx, req.GetProductId()); err != nil {
 		return nil, status.Error(codes.Internal, "failed to delete stock")
 	}
+	s.invalidateGate(ctx, req.GetProductId())
 	return &inventoryv1.DeleteStockResponse{Success: true}, nil
 }
 

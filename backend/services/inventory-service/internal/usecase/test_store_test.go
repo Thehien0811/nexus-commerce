@@ -48,17 +48,17 @@ func (s testInventoryStore) Reserve(ctx context.Context, orderID, id string, qty
 	s[id] = item
 	return item, nil
 }
-func (s testInventoryStore) Release(ctx context.Context, orderID, id string, qty int32) (Item, error) {
+func (s testInventoryStore) Release(ctx context.Context, orderID, id string, qty int32) (Item, bool, error) {
 	item, err := s.Get(ctx, id)
 	if err != nil {
-		return Item{}, err
+		return Item{}, false, err
 	}
 	item.Reserved -= qty
 	if item.Reserved < 0 {
 		item.Reserved = 0
 	}
 	s[id] = item
-	return item, nil
+	return item, true, nil
 }
 func (s testInventoryStore) List(_ context.Context, page, size int, lowOnly bool, query string) ([]Item, int64, error) {
 	all := make([]Item, 0, len(s))

@@ -14,6 +14,7 @@ import (
 	"github.com/nexus-commerce/backend/pkg/events"
 	"github.com/nexus-commerce/backend/pkg/grpcx"
 	"github.com/nexus-commerce/backend/pkg/httpx"
+	"github.com/nexus-commerce/backend/pkg/kv"
 	"github.com/nexus-commerce/backend/pkg/logger"
 	"google.golang.org/grpc"
 )
@@ -48,7 +49,26 @@ func main() {
 	defer bus.Close()
 	log.Info("events_ready", "backend", map[bool]string{true: "nats-jetstream", false: "memory"}[nats])
 
-	srv := usecase.NewInventoryServer(store, bus)
+	var gate usecase.ReservationGate
+	if redisURL := config.Get("REDIS_URL", ""); redisURL != "" {
+		redisClient, err := kv.NewRedis(redisURL)
+		if err != nil {
+			log.Warn("redis_lua_gate_disabled", "error", err)
+		} else {
+			defer redisClient.Close()
+			gate, err = repository.NewRedisReservationGate(redisClient)
+			if err != nil {
+				log.Warn("redis_lua_gate_disabled", "error", err)
+				gate = nil
+			} else {
+				log.Info("redis_lua_gate_ready")
+			}
+		}
+	} else {
+		log.Info("redis_lua_gate_disabled", "reason", "REDIS_URL is not configured")
+	}
+
+	srv := usecase.NewInventoryServer(store, bus, gate, log)
 	httpSrv := httpx.NewServer("inventory-service", log, func(ctx context.Context) error { return pool.Ping(ctx) })
 	go func() {
 		if err := httpx.Serve(ctx, log, "inventory-service", ":"+config.Get("HTTP_PORT", "9004"), httpSrv); err != nil {

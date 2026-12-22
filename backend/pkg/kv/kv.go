@@ -15,6 +15,11 @@ type KV interface {
 	Close() error
 }
 
+// ScriptRunner executes an atomic Redis Lua script.
+type ScriptRunner interface {
+	Eval(ctx context.Context, script string, keys []string, args ...any) (int64, error)
+}
+
 type redisKV struct{ client *redis.Client }
 
 func NewRedis(url string) (KV, error) {
@@ -23,13 +28,11 @@ func NewRedis(url string) (KV, error) {
 		return nil, err
 	}
 	c := redis.NewClient(opts)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := c.Ping(ctx).Err(); err != nil {
-		_ = c.Close()
-		return nil, err
-	}
 	return &redisKV{client: c}, nil
+}
+
+func (r *redisKV) Eval(ctx context.Context, script string, keys []string, args ...any) (int64, error) {
+	return r.client.Eval(ctx, script, keys, args...).Int64()
 }
 
 func (r *redisKV) Get(ctx context.Context, key string) (string, bool, error) {

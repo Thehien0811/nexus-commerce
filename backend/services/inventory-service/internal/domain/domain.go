@@ -27,7 +27,7 @@ type Repository interface {
 	GetBatch(context.Context, []string) ([]Item, error)
 	Set(context.Context, Item) (Item, error)
 	Reserve(context.Context, string, string, int32) (Item, error)
-	Release(context.Context, string, string, int32) (Item, error)
+	Release(context.Context, string, string, int32) (Item, bool, error)
 	List(context.Context, int, int, bool, string) ([]Item, int64, error)
 	LowStockCount(context.Context) (int64, error)
 	Delete(context.Context, string) error

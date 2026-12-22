@@ -128,43 +128,43 @@ func (p *pgStore) Reserve(ctx context.Context, orderID, productID string, qty in
 	return it, tx.Commit(ctx)
 }
 
-func (p *pgStore) Release(ctx context.Context, orderID, productID string, qty int32) (Item, error) {
+func (p *pgStore) Release(ctx context.Context, orderID, productID string, qty int32) (Item, bool, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
-		return Item{}, err
+		return Item{}, false, err
 	}
 	defer tx.Rollback(ctx)
 	it, err := scanItem(tx.QueryRow(ctx, `SELECT `+itemColumns+` FROM inventory WHERE product_id=$1 FOR UPDATE`, productID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Item{}, errNotFound
+		return Item{}, false, errNotFound
 	}
 	if err != nil {
-		return Item{}, err
+		return Item{}, false, err
 	}
 	var reservedQty int32
 	var status string
 	err = tx.QueryRow(ctx, `SELECT quantity,status FROM inventory_reservations WHERE order_id=$1 AND product_id=$2 FOR UPDATE`, orderID, productID).Scan(&reservedQty, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return it, tx.Commit(ctx)
+		return it, false, tx.Commit(ctx)
 	}
 	if err != nil {
-		return Item{}, err
+		return Item{}, false, err
 	}
 	if status == "released" {
-		return it, tx.Commit(ctx)
+		return it, true, tx.Commit(ctx)
 	}
 	if qty != reservedQty {
-		return Item{}, errors.New("release quantity does not match reservation")
+		return Item{}, false, errors.New("release quantity does not match reservation")
 	}
 	it, err = scanItem(tx.QueryRow(ctx, `UPDATE inventory SET reserved=GREATEST(reserved-$2,0),updated_at=NOW() WHERE product_id=$1 RETURNING `+itemColumns, productID, reservedQty))
 	if err != nil {
-		return Item{}, err
+		return Item{}, false, err
 	}
 	_, err = tx.Exec(ctx, `UPDATE inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND product_id=$2`, orderID, productID)
 	if err != nil {
-		return Item{}, err
+		return Item{}, false, err
 	}
-	return it, tx.Commit(ctx)
+	return it, true, tx.Commit(ctx)
 }
 
 func (p *pgStore) List(ctx context.Context, page, size int, lowOnly bool, query string) ([]Item, int64, error) {
