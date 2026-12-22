@@ -510,11 +510,103 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         Error: {
-            error: string;
+            /** @enum {boolean} */
+            success: false;
+            error: components["schemas"]["ApiError"];
+            meta: components["schemas"]["ApiResponseMeta"];
+        };
+        ApiError: {
+            code: string;
             message: string;
+            details?: {
+                [key: string]: string;
+            };
+        };
+        ApiResponseMeta: {
+            requestId: string;
+            pagination?: components["schemas"]["PaginationMeta"];
+        };
+        PaginationMeta: {
+            /** Format: int64 */
+            page: number;
+            /** Format: int64 */
+            pageSize: number;
+            /** Format: int64 */
+            totalItems: number;
+            /** Format: int64 */
+            totalPages: number;
+        };
+        ApiSuccessEnvelope: {
+            /** @enum {boolean} */
+            success: true;
+            data: unknown;
+            meta: components["schemas"]["ApiResponseMeta"];
         };
         SuccessResponse: {
             success: boolean;
+        };
+        AuthResponseEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["AuthResponse"];
+        };
+        SuccessResponseEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["SuccessResponse"];
+        };
+        UserEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["User"];
+        };
+        ProfileEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["Profile"];
+        };
+        AddressEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["Address"];
+        };
+        ProductEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["Product"];
+        };
+        CategoryEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["Category"];
+        };
+        CartEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["Cart"];
+        };
+        OrderEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["Order"];
+        };
+        AdminStatsEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["AdminStats"];
+        };
+        InventoryItemEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["InventoryItem"];
+        };
+        AddressesResponseEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["Address"][];
+            meta?: components["schemas"]["ApiResponseMeta"];
+        };
+        ProductsResponseEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["Product"][];
+            meta?: components["schemas"]["ApiResponseMeta"] & {
+                pagination: components["schemas"]["PaginationMeta"];
+            };
+        };
+        CategoriesResponseEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["Category"][];
+            meta?: components["schemas"]["ApiResponseMeta"];
+        };
+        OrdersResponseEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["Order"][];
+            meta?: components["schemas"]["ApiResponseMeta"] & {
+                pagination: components["schemas"]["PaginationMeta"];
+            };
+        };
+        NotificationsResponseEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["Notification"][];
+            meta?: components["schemas"]["ApiResponseMeta"];
+        };
+        InventoryResponseEnvelope: components["schemas"]["ApiSuccessEnvelope"] & {
+            data?: components["schemas"]["InventoryItem"][];
+            meta?: components["schemas"]["ApiResponseMeta"] & {
+                pagination: components["schemas"]["PaginationMeta"];
+            };
         };
         User: {
             id: string;
@@ -890,7 +982,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthResponse"];
+                    "application/json": components["schemas"]["AuthResponseEnvelope"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -916,7 +1008,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthResponse"];
+                    "application/json": components["schemas"]["AuthResponseEnvelope"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -941,7 +1033,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthResponse"];
+                    "application/json": components["schemas"]["AuthResponseEnvelope"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -966,7 +1058,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SuccessResponse"];
+                    "application/json": components["schemas"]["SuccessResponseEnvelope"];
                 };
             };
         };
@@ -986,7 +1078,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["User"];
+                    "application/json": components["schemas"]["UserEnvelope"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -1007,7 +1099,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Profile"];
+                    "application/json": components["schemas"]["ProfileEnvelope"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -1032,7 +1124,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Profile"];
+                    "application/json": components["schemas"]["ProfileEnvelope"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -1053,7 +1145,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AddressesResponse"];
+                    "application/json": components["schemas"]["AddressesResponseEnvelope"];
                 };
             };
         };
@@ -1077,7 +1169,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Address"];
+                    "application/json": components["schemas"]["AddressEnvelope"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -1095,11 +1187,13 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Deleted */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["SuccessResponseEnvelope"];
+                };
             };
             404: components["responses"]["NotFound"];
         };
@@ -1125,7 +1219,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Address"];
+                    "application/json": components["schemas"]["AddressEnvelope"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -1148,7 +1242,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Address"];
+                    "application/json": components["schemas"]["AddressEnvelope"];
                 };
             };
         };
@@ -1179,7 +1273,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProductsResponse"];
+                    "application/json": components["schemas"]["ProductsResponseEnvelope"];
                 };
             };
         };
@@ -1201,7 +1295,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Product"];
+                    "application/json": components["schemas"]["ProductEnvelope"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -1222,7 +1316,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CategoriesResponse"];
+                    "application/json": components["schemas"]["CategoriesResponseEnvelope"];
                 };
             };
         };
@@ -1244,7 +1338,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Category"];
+                    "application/json": components["schemas"]["CategoryEnvelope"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -1273,7 +1367,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProductsResponse"];
+                    "application/json": components["schemas"]["ProductsResponseEnvelope"];
                 };
             };
         };
@@ -1293,7 +1387,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Cart"];
+                    "application/json": components["schemas"]["CartEnvelope"];
                 };
             };
         };
@@ -1313,7 +1407,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Cart"];
+                    "application/json": components["schemas"]["CartEnvelope"];
                 };
             };
         };
@@ -1337,7 +1431,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Cart"];
+                    "application/json": components["schemas"]["CartEnvelope"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -1361,7 +1455,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Cart"];
+                    "application/json": components["schemas"]["CartEnvelope"];
                 };
             };
         };
@@ -1387,7 +1481,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Cart"];
+                    "application/json": components["schemas"]["CartEnvelope"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -1412,7 +1506,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrdersResponse"];
+                    "application/json": components["schemas"]["OrdersResponseEnvelope"];
                 };
             };
         };
@@ -1436,7 +1530,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Order"];
+                    "application/json": components["schemas"]["OrderEnvelope"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -1460,7 +1554,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Order"];
+                    "application/json": components["schemas"]["OrderEnvelope"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -1483,7 +1577,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NotificationsResponse"];
+                    "application/json": components["schemas"]["NotificationsResponseEnvelope"];
                 };
             };
         };
@@ -1505,7 +1599,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminStats"];
+                    "application/json": components["schemas"]["AdminStatsEnvelope"];
                 };
             };
             403: components["responses"]["Forbidden"];
@@ -1530,7 +1624,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Product"];
+                    "application/json": components["schemas"]["ProductEnvelope"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -1549,11 +1643,13 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Deleted */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["SuccessResponseEnvelope"];
+                };
             };
             404: components["responses"]["NotFound"];
         };
@@ -1579,7 +1675,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Product"];
+                    "application/json": components["schemas"]["ProductEnvelope"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -1604,7 +1700,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Category"];
+                    "application/json": components["schemas"]["CategoryEnvelope"];
                 };
             };
             409: components["responses"]["Conflict"];
@@ -1622,11 +1718,13 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Deleted */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["SuccessResponseEnvelope"];
+                };
             };
             422: components["responses"]["Unprocessable"];
         };
@@ -1652,7 +1750,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Category"];
+                    "application/json": components["schemas"]["CategoryEnvelope"];
                 };
             };
         };
@@ -1677,7 +1775,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InventoryResponse"];
+                    "application/json": components["schemas"]["InventoryResponseEnvelope"];
                 };
             };
         };
@@ -1703,7 +1801,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InventoryItem"];
+                    "application/json": components["schemas"]["InventoryItemEnvelope"];
                 };
             };
         };
@@ -1727,7 +1825,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrdersResponse"];
+                    "application/json": components["schemas"]["OrdersResponseEnvelope"];
                 };
             };
         };
@@ -1753,7 +1851,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Order"];
+                    "application/json": components["schemas"]["OrderEnvelope"];
                 };
             };
             400: components["responses"]["BadRequest"];

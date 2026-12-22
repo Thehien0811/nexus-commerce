@@ -5,6 +5,26 @@ import type { paths } from "@nexus/types";
 export type { paths } from "@nexus/types";
 export * from "@nexus/types";
 
+type UnwrapListResponse<Data, Meta> = NonNullable<Data> extends readonly unknown[]
+  ? Meta extends { pagination?: infer Pagination }
+    ? NonNullable<Pagination> extends {
+        page: infer Page extends number;
+        pageSize: infer PageSize extends number;
+        totalItems: infer Total extends number;
+      }
+      ? { items: NonNullable<Data>; total: Total; page: Page; pageSize: PageSize }
+      : { items: NonNullable<Data> }
+    : { items: NonNullable<Data> }
+  : NonNullable<Data>;
+
+type UnwrapApiEnvelope<T> = T extends { success: true; data?: infer Data; meta?: infer Meta }
+  ? UnwrapListResponse<Data, Meta>
+  : T extends { success: false; error?: infer Error; meta?: unknown }
+    ? NonNullable<Error>
+    : T extends object
+      ? { [Key in keyof T]: UnwrapApiEnvelope<T[Key]> }
+      : T;
+
 export interface NexusClientOptions {
   /** Gateway root including /api/v1, e.g. http://localhost:8080/api/v1 */
   baseUrl: string;
@@ -16,13 +36,42 @@ export interface NexusClientOptions {
   fetch?: typeof fetch;
 }
 
-const errorMiddleware: Middleware = {
-  onResponse({ response }) {
-    // Callers inspect response.ok/data/error themselves; middleware exists as
-    // the single extension point for logging and tracing headers.
+async function unwrapApiResponse(response: Response): Promise<Response> {
+  if (!response.headers.get("content-type")?.includes("application/json")) return response;
+
+  const payload: unknown = await response.clone().json().catch(() => undefined);
+  if (!payload || typeof payload !== "object") return response;
+  const envelope = payload as Record<string, unknown>;
+  const meta = envelope.meta as { pagination?: Record<string, number> } | undefined;
+  let body: unknown;
+
+  if (response.ok && envelope.success === true && "data" in envelope) {
+    body = envelope.data;
+    if (Array.isArray(body)) {
+      const pagination = meta?.pagination;
+      body = pagination
+        ? {
+            items: body,
+            total: pagination.totalItems,
+            page: pagination.page,
+            pageSize: pagination.pageSize,
+          }
+        : { items: body };
+    }
+  } else if (!response.ok && envelope.success === false && envelope.error) {
+    body = envelope.error;
+  } else {
     return response;
-  },
-};
+  }
+
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  return new Response(JSON.stringify(body), {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
 
 export function createNexusClient(options: NexusClientOptions) {
   const headers: Record<string, string> = {};
@@ -36,10 +85,12 @@ export function createNexusClient(options: NexusClientOptions) {
       }
       return request;
     },
-    onResponse: errorMiddleware.onResponse,
+    onResponse({ response }) {
+      return unwrapApiResponse(response);
+    },
   };
 
-  const client = createClient<paths>({
+  const client = createClient<UnwrapApiEnvelope<paths>>({
     baseUrl: options.baseUrl,
     headers,
     fetch: options.fetch,
@@ -58,7 +109,9 @@ export function getErrorMessage(error: unknown, fallback = "Something went wrong
   if (typeof error === "object") {
     const e = error as Record<string, unknown>;
     if (typeof e.message === "string" && e.message.length > 0) return e.message;
+    if (typeof e.code === "string" && e.code.length > 0) return e.code;
     if (typeof e.error === "string" && e.error.length > 0) return e.error;
+    if (e.error && typeof e.error === "object") return getErrorMessage(e.error, fallback);
   }
   return fallback;
 }

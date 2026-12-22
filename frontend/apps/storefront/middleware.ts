@@ -77,7 +77,13 @@ export async function middleware(request: NextRequest) {
   }
   if (!upstream.ok) return NextResponse.next();
 
-  const pair = (await upstream.json()) as { accessToken?: string; refreshToken?: string; expiresIn?: number };
+  const payload = (await upstream.json()) as {
+    data?: { accessToken?: string; refreshToken?: string; expiresIn?: number };
+    accessToken?: string;
+    refreshToken?: string;
+    expiresIn?: number;
+  };
+  const pair = payload.data ?? payload;
   if (!pair.accessToken || !pair.refreshToken || !pair.expiresIn) return NextResponse.next();
 
   const response = NextResponse.next({

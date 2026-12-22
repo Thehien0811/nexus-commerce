@@ -141,15 +141,13 @@ func (s *InventoryServer) DeleteStock(ctx context.Context, req *inventoryv1.Dele
 }
 
 func SeedInventory(ctx context.Context, store Store) (int, error) {
-	items, total, err := store.List(ctx, 1, 1, false, "")
-	if err != nil {
-		return 0, err
-	}
-	if total > 0 || len(items) > 0 {
-		return 0, nil
-	}
 	count := 0
 	for _, p := range seed.Products {
+		if _, err := store.Get(ctx, p.ID); err == nil {
+			continue
+		} else if !errors.Is(err, errNotFound) {
+			return count, err
+		}
 		if _, err := store.Set(ctx, Item{
 			ProductID: p.ID, SKU: p.SKU, Quantity: p.Stock, LowStockThreshold: p.Threshold,
 		}); err != nil {

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { User } from "@nexus/api-client";
 import { ACCESS_COOKIE, REFRESH_COOKIE, clearAuthCookies, setAuthCookies } from "@/lib/auth-cookies";
 import { gatewayApiUrl, refreshGatewayTokens } from "@/lib/api";
+import { errorEnvelope, successEnvelope } from "@/lib/api-response";
 
 export async function GET(request: NextRequest) {
   const accessToken = request.cookies.get(ACCESS_COOKIE)?.value;
@@ -15,8 +16,9 @@ export async function GET(request: NextRequest) {
       cache: "no-store",
     });
     if (!upstream.ok) return null;
-    const user = (await upstream.json()) as User;
-    return NextResponse.json(user);
+    const payload = (await upstream.json()) as { data?: User } & Partial<User>;
+    const user = payload.data ?? payload;
+    return NextResponse.json(successEnvelope(user, upstream.headers.get("x-request-id") ?? undefined));
   };
 
   let result = await loadUser(accessToken);
@@ -27,7 +29,7 @@ export async function GET(request: NextRequest) {
     }
   }
   if (!result) {
-    const res = NextResponse.json({ error: "unauthorized", message: "Not authenticated" }, { status: 401 });
+    const res = NextResponse.json(errorEnvelope("unauthorized", "Not authenticated"), { status: 401 });
     clearAuthCookies(res);
     return res;
   }

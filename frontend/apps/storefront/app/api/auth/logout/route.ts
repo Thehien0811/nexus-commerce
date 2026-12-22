@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { REFRESH_COOKIE, clearAuthCookies } from "@/lib/auth-cookies";
 import { gatewayApiUrl } from "@/lib/api";
+import { successEnvelope } from "@/lib/api-response";
 
 export async function POST(request: NextRequest) {
   const refreshToken = request.cookies.get(REFRESH_COOKIE)?.value;
@@ -12,7 +13,7 @@ export async function POST(request: NextRequest) {
       cache: "no-store",
     }).catch(() => null);
   }
-  const res = NextResponse.json({ success: true });
+  const res = NextResponse.json(successEnvelope({ loggedOut: true }));
   clearAuthCookies(res);
   return res;
 }

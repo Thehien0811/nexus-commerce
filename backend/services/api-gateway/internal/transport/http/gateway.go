@@ -64,6 +64,13 @@ func NewGateway(
 	}
 	r := httpx.NewServer("api-gateway", log)
 	r.Use(httpx.CORS(allowedOrigins))
+	r.Use(httpx.APIEnvelope())
+	r.NoRoute(func(c *gin.Context) {
+		httpx.Abort(c, http.StatusNotFound, "not_found", "route not found")
+	})
+	r.NoMethod(func(c *gin.Context) {
+		httpx.Abort(c, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+	})
 	g.engine = r
 	g.routes()
 	return g

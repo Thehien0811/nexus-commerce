@@ -36,7 +36,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AuthResponse'
+                $ref: '#/components/schemas/AuthResponseEnvelope'
         '400':
           $ref: '#/components/responses/BadRequest'
         '409':
@@ -58,7 +58,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AuthResponse'
+                $ref: '#/components/schemas/AuthResponseEnvelope'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /auth/refresh:
@@ -78,7 +78,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AuthResponse'
+                $ref: '#/components/schemas/AuthResponseEnvelope'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /auth/logout:
@@ -97,7 +97,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                $ref: '#/components/schemas/SuccessResponseEnvelope'
   /auth/me:
     get:
       tags: [Auth]
@@ -111,7 +111,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/User'
+                $ref: '#/components/schemas/UserEnvelope'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /users/me:
@@ -127,7 +127,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Profile'
+                $ref: '#/components/schemas/ProfileEnvelope'
         '401':
           $ref: '#/components/responses/Unauthorized'
     patch:
@@ -148,7 +148,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Profile'
+                $ref: '#/components/schemas/ProfileEnvelope'
         '400':
           $ref: '#/components/responses/BadRequest'
   /users/me/addresses:
@@ -164,7 +164,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AddressesResponse'
+                $ref: '#/components/schemas/AddressesResponseEnvelope'
     post:
       tags: [Users]
       operationId: createAddress
@@ -183,7 +183,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Address'
+                $ref: '#/components/schemas/AddressEnvelope'
         '400':
           $ref: '#/components/responses/BadRequest'
   /users/me/addresses/{id}:
@@ -207,7 +207,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Address'
+                $ref: '#/components/schemas/AddressEnvelope'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -219,8 +219,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
-        '204':
+        '200':
           description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponseEnvelope'
         '404':
           $ref: '#/components/responses/NotFound'
   /users/me/addresses/{id}/default:
@@ -238,7 +242,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Address'
+                $ref: '#/components/schemas/AddressEnvelope'
   /products:
     get:
       tags: [Catalog]
@@ -292,7 +296,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ProductsResponse'
+                $ref: '#/components/schemas/ProductsResponseEnvelope'
   /products/{slug}:
     get:
       tags: [Catalog]
@@ -310,7 +314,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Product'
+                $ref: '#/components/schemas/ProductEnvelope'
         '404':
           $ref: '#/components/responses/NotFound'
   /categories:
@@ -324,7 +328,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CategoriesResponse'
+                $ref: '#/components/schemas/CategoriesResponseEnvelope'
   /categories/{slug}:
     get:
       tags: [Catalog]
@@ -342,7 +346,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Category'
+                $ref: '#/components/schemas/CategoryEnvelope'
         '404':
           $ref: '#/components/responses/NotFound'
   /search:
@@ -389,7 +393,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ProductsResponse'
+                $ref: '#/components/schemas/ProductsResponseEnvelope'
   /cart:
     get:
       tags: [Cart]
@@ -401,7 +405,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Cart'
+                $ref: '#/components/schemas/CartEnvelope'
     delete:
       tags: [Cart]
       operationId: clearCart
@@ -412,7 +416,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Cart'
+                $ref: '#/components/schemas/CartEnvelope'
   /cart/items:
     post:
       tags: [Cart]
@@ -430,7 +434,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Cart'
+                $ref: '#/components/schemas/CartEnvelope'
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
@@ -454,7 +458,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Cart'
+                $ref: '#/components/schemas/CartEnvelope'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -469,7 +473,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Cart'
+                $ref: '#/components/schemas/CartEnvelope'
   /orders:
     post:
       tags: [Orders]
@@ -489,7 +493,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Order'
+                $ref: '#/components/schemas/OrderEnvelope'
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -521,7 +525,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/OrdersResponse'
+                $ref: '#/components/schemas/OrdersResponseEnvelope'
   /orders/{id}:
     get:
       tags: [Orders]
@@ -537,7 +541,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Order'
+                $ref: '#/components/schemas/OrderEnvelope'
         '404':
           $ref: '#/components/responses/NotFound'
   /notifications:
@@ -559,7 +563,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/NotificationsResponse'
+                $ref: '#/components/schemas/NotificationsResponseEnvelope'
   /admin/stats:
     get:
       tags: [Admin]
@@ -579,7 +583,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AdminStats'
+                $ref: '#/components/schemas/AdminStatsEnvelope'
         '403':
           $ref: '#/components/responses/Forbidden'
   /admin/products:
@@ -601,7 +605,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Product'
+                $ref: '#/components/schemas/ProductEnvelope'
         '400':
           $ref: '#/components/responses/BadRequest'
         '409':
@@ -627,7 +631,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Product'
+                $ref: '#/components/schemas/ProductEnvelope'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -639,8 +643,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
-        '204':
+        '200':
           description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponseEnvelope'
         '404':
           $ref: '#/components/responses/NotFound'
   /admin/categories:
@@ -662,7 +670,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Category'
+                $ref: '#/components/schemas/CategoryEnvelope'
         '409':
           $ref: '#/components/responses/Conflict'
   /admin/categories/{id}:
@@ -686,7 +694,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Category'
+                $ref: '#/components/schemas/CategoryEnvelope'
     delete:
       tags: [Admin]
       operationId: deleteCategory
@@ -696,8 +704,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
-        '204':
+        '200':
           description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponseEnvelope'
         '422':
           $ref: '#/components/responses/Unprocessable'
   /admin/inventory:
@@ -732,7 +744,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/InventoryResponse'
+                $ref: '#/components/schemas/InventoryResponseEnvelope'
   /admin/inventory/{productId}:
     patch:
       tags: [Admin]
@@ -758,7 +770,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/InventoryItem'
+                $ref: '#/components/schemas/InventoryItemEnvelope'
   /admin/orders:
     get:
       tags: [Admin]
@@ -787,7 +799,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/OrdersResponse'
+                $ref: '#/components/schemas/OrdersResponseEnvelope'
   /admin/orders/{id}/status:
     patch:
       tags: [Admin]
@@ -809,7 +821,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Order'
+                $ref: '#/components/schemas/OrderEnvelope'
         '400':
           $ref: '#/components/responses/BadRequest'
 security:
@@ -867,18 +879,228 @@ components:
   schemas:
     Error:
       type: object
-      required: [error, message]
+      required: [success, error, meta]
       properties:
+        success:
+          type: boolean
+          enum: [false]
         error:
+          $ref: '#/components/schemas/ApiError'
+        meta:
+          $ref: '#/components/schemas/ApiResponseMeta'
+    ApiError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
           type: string
         message:
           type: string
+        details:
+          type: object
+          additionalProperties:
+            type: string
+    ApiResponseMeta:
+      type: object
+      required: [requestId]
+      properties:
+        requestId:
+          type: string
+        pagination:
+          $ref: '#/components/schemas/PaginationMeta'
+    PaginationMeta:
+      type: object
+      required: [page, pageSize, totalItems, totalPages]
+      properties:
+        page:
+          type: integer
+          format: int64
+        pageSize:
+          type: integer
+          format: int64
+        totalItems:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int64
+    ApiSuccessEnvelope:
+      type: object
+      required: [success, data, meta]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data: {}
+        meta:
+          $ref: '#/components/schemas/ApiResponseMeta'
     SuccessResponse:
       type: object
       required: [success]
       properties:
         success:
           type: boolean
+    AuthResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/AuthResponse'
+    SuccessResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/SuccessResponse'
+    UserEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/User'
+    ProfileEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Profile'
+    AddressEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Address'
+    ProductEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Product'
+    CategoryEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Category'
+    CartEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Cart'
+    OrderEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Order'
+    AdminStatsEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/AdminStats'
+    InventoryItemEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/InventoryItem'
+    AddressesResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Address'
+            meta:
+              $ref: '#/components/schemas/ApiResponseMeta'
+    ProductsResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Product'
+            meta:
+              allOf:
+                - $ref: '#/components/schemas/ApiResponseMeta'
+                - type: object
+                  required: [pagination]
+                  properties:
+                    pagination:
+                      $ref: '#/components/schemas/PaginationMeta'
+    CategoriesResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Category'
+            meta:
+              $ref: '#/components/schemas/ApiResponseMeta'
+    OrdersResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Order'
+            meta:
+              allOf:
+                - $ref: '#/components/schemas/ApiResponseMeta'
+                - type: object
+                  required: [pagination]
+                  properties:
+                    pagination:
+                      $ref: '#/components/schemas/PaginationMeta'
+    NotificationsResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Notification'
+            meta:
+              $ref: '#/components/schemas/ApiResponseMeta'
+    InventoryResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiSuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/InventoryItem'
+            meta:
+              allOf:
+                - $ref: '#/components/schemas/ApiResponseMeta'
+                - type: object
+                  required: [pagination]
+                  properties:
+                    pagination:
+                      $ref: '#/components/schemas/PaginationMeta'
     User:
       type: object
       required: [id, email, name, role, createdAt]

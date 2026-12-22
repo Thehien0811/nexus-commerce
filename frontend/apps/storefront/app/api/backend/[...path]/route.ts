@@ -9,6 +9,7 @@ import {
   setCartCookie,
 } from "@/lib/auth-cookies";
 import { gatewayApiUrl, refreshGatewayTokens } from "@/lib/api";
+import { successEnvelope } from "@/lib/api-response";
 
 const AUTH_TOKEN_PATHS = new Set(["auth/login", "auth/register", "auth/refresh"]);
 
@@ -65,8 +66,12 @@ async function handle(request: NextRequest, context: { params: Promise<{ path: s
   // Never let raw tokens reach browser JavaScript: login/register/refresh
   // responses are converted into httpOnly cookies and reduced to the user.
   if (upstream.ok && AUTH_TOKEN_PATHS.has(path) && method === "POST") {
-    const auth = (await upstream.json()) as AuthResponse;
-    const res = NextResponse.json({ user: auth.user satisfies User }, { status: upstream.status });
+    const payload = (await upstream.json()) as { data?: AuthResponse } & Partial<AuthResponse>;
+    const auth = (payload.data ?? payload) as AuthResponse;
+    const res = NextResponse.json(
+      successEnvelope({ user: auth.user satisfies User }, requestIdHeader ?? undefined),
+      { status: upstream.status },
+    );
     setAuthCookies(res, auth.accessToken, auth.refreshToken, auth.expiresIn);
     if (newCart) setCartCookie(res, cartId);
     return res;

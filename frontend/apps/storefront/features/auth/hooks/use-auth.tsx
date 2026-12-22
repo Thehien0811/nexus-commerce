@@ -23,6 +23,9 @@ async function postJson<T>(url: string, body?: unknown): Promise<T> {
   if (!res.ok) {
     throw new Error(getErrorMessage(data, "Request failed"));
   }
+  if (data && typeof data === "object" && "success" in data && data.success === true && "data" in data) {
+    return data.data as T;
+  }
   return data as T;
 }
 

@@ -4,7 +4,10 @@ export type { components, paths, operations };
 
 type Schemas = components["schemas"];
 
-export type ApiError = Schemas["Error"];
+export type ApiError = Schemas["ApiError"];
+export type ApiErrorEnvelope = Schemas["Error"];
+export type ApiResponseMeta = Schemas["ApiResponseMeta"];
+export type PaginationMeta = Schemas["PaginationMeta"];
 export type User = Schemas["User"];
 export type AuthResponse = Schemas["AuthResponse"];
 export type RegisterRequest = Schemas["RegisterRequest"];

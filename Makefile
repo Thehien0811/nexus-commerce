@@ -194,6 +194,11 @@ k8s-dev-deploy: k8s-dev-images ## Build/load local images, deploy the full stack
 	$(KUBECTL) -n $(NAMESPACE) wait --for=condition=complete job/postgres-service-databases --timeout=300s
 	@set -euo pipefail; \
 	for deployment in $(BACKEND_SERVICES) frontend; do \
+		echo "==> restarting $$deployment to use imported dev image"; \
+		$(KUBECTL) -n $(NAMESPACE) rollout restart "deployment/$$deployment"; \
+	done
+	@set -euo pipefail; \
+	for deployment in $(BACKEND_SERVICES) frontend; do \
 		echo "==> waiting for $$deployment"; \
 		$(KUBECTL) -n $(NAMESPACE) rollout status "deployment/$$deployment" --timeout=300s; \
 	done

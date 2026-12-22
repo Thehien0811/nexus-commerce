@@ -189,25 +189,34 @@ func (s *CatalogServer) DeleteCategory(ctx context.Context, req *catalogv1.Delet
 }
 
 func SeedCatalog(ctx context.Context, store Store) (int, error) {
-	existing, err := store.ListCategories(ctx)
-	if err != nil {
-		return 0, err
-	}
-	if len(existing) > 0 {
-		return 0, nil
-	}
 	count := 0
 	for _, c := range seed.Categories {
+		if _, err := store.GetCategory(ctx, c.ID, ""); err == nil {
+			continue
+		} else if !errors.Is(err, errNotFound) {
+			return count, err
+		}
 		if _, err := store.CreateCategory(ctx, Category{ID: c.ID, Name: c.Name, Slug: c.Slug, Description: c.Description, ImageURL: c.ImageURL}); err != nil {
+			if errors.Is(err, errConflict) {
+				continue
+			}
 			return count, err
 		}
 		count++
 	}
 	for _, p := range seed.Products {
+		if _, err := store.GetProduct(ctx, p.ID, ""); err == nil {
+			continue
+		} else if !errors.Is(err, errNotFound) {
+			return count, err
+		}
 		if _, err := store.CreateProduct(ctx, Product{
 			ID: p.ID, Name: p.Name, Slug: p.Slug, Description: p.Description, PriceCents: p.PriceCents,
 			Currency: p.Currency, ImageURL: p.ImageURL, CategoryID: p.CategoryID, SKU: p.SKU, Featured: p.Featured,
 		}); err != nil {
+			if errors.Is(err, errConflict) {
+				continue
+			}
 			return count, err
 		}
 		count++

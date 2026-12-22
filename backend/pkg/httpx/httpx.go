@@ -1,11 +1,15 @@
 package httpx
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -13,16 +17,198 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// ErrorBody is the uniform error envelope returned by every HTTP API.
+// ErrorBody is the standard error response envelope returned by HTTP APIs.
 type ErrorBody struct {
-	Error   string            `json:"error"`
-	Message string            `json:"message"`
-	Fields  map[string]string `json:"fields,omitempty"`
+	Success bool         `json:"success"`
+	Error   APIError     `json:"error"`
+	Meta    ResponseMeta `json:"meta"`
+}
+
+type APIError struct {
+	Code    string         `json:"code"`
+	Message string         `json:"message"`
+	Details map[string]any `json:"details,omitempty"`
+}
+
+type ResponseMeta struct {
+	RequestID  string          `json:"requestId"`
+	Pagination *PaginationMeta `json:"pagination,omitempty"`
+}
+
+type PaginationMeta struct {
+	Page       int64 `json:"page"`
+	PageSize   int64 `json:"pageSize"`
+	TotalItems int64 `json:"totalItems"`
+	TotalPages int64 `json:"totalPages"`
+}
+
+type SuccessBody struct {
+	Success bool         `json:"success"`
+	Data    any          `json:"data"`
+	Meta    ResponseMeta `json:"meta"`
 }
 
 // Abort writes a JSON error response and stops the handler chain.
 func Abort(c *gin.Context, status int, code, message string) {
-	c.AbortWithStatusJSON(status, ErrorBody{Error: code, Message: message})
+	c.AbortWithStatusJSON(status, ErrorBody{
+		Success: false,
+		Error:   APIError{Code: code, Message: message},
+		Meta:    ResponseMeta{RequestID: c.GetString("request_id")},
+	})
+}
+
+type responseCapture struct {
+	gin.ResponseWriter
+	status int
+	body   bytes.Buffer
+}
+
+func (w *responseCapture) WriteHeader(status int) {
+	if !w.Written() {
+		w.status = status
+	}
+}
+
+func (w *responseCapture) WriteHeaderNow() {
+	if !w.Written() {
+		w.status = http.StatusOK
+	}
+}
+
+func (w *responseCapture) Write(data []byte) (int, error) {
+	if !w.Written() {
+		w.WriteHeaderNow()
+	}
+	return w.body.Write(data)
+}
+
+func (w *responseCapture) WriteString(data string) (int, error) {
+	return w.Write([]byte(data))
+}
+
+func (w *responseCapture) Status() int {
+	if w.status == 0 {
+		return http.StatusOK
+	}
+	return w.status
+}
+
+func (w *responseCapture) Size() int { return w.body.Len() }
+
+func (w *responseCapture) Written() bool { return w.status != 0 }
+
+// APIEnvelope standardizes JSON success and error responses while keeping
+// handlers focused on their domain payloads. Paginated legacy list payloads
+// become data arrays with pagination metadata.
+func APIEnvelope() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		original := c.Writer
+		capture := &responseCapture{ResponseWriter: original}
+		c.Writer = capture
+		c.Next()
+		c.Writer = original
+
+		status := capture.Status()
+		body := capture.body.Bytes()
+		if status == http.StatusNoContent || status == http.StatusNotModified || len(body) == 0 {
+			original.WriteHeader(status)
+			return
+		}
+		contentType := original.Header().Get("Content-Type")
+		if contentType != "" && !strings.Contains(strings.ToLower(contentType), "application/json") {
+			original.WriteHeader(status)
+			_, _ = original.Write(body)
+			return
+		}
+
+		var payload any
+		if err := json.Unmarshal(body, &payload); err != nil {
+			original.WriteHeader(status)
+			_, _ = original.Write(body)
+			return
+		}
+		if isEnvelope(payload) {
+			original.WriteHeader(status)
+			_, _ = original.Write(body)
+			return
+		}
+
+		meta := ResponseMeta{RequestID: c.GetString("request_id")}
+		var response any
+		if status < http.StatusOK || status >= http.StatusMultipleChoices {
+			response = standardError(payload, status, meta)
+		} else {
+			data := payload
+			if object, ok := payload.(map[string]any); ok {
+				if items, ok := object["items"].([]any); ok {
+					data = items
+					if page, pageOK := number(object["page"]); pageOK {
+						if pageSize, sizeOK := number(object["pageSize"]); sizeOK {
+							if total, totalOK := number(object["total"]); totalOK {
+								totalPages := int64(0)
+								if pageSize > 0 {
+									totalPages = (total + pageSize - 1) / pageSize
+								}
+								meta.Pagination = &PaginationMeta{
+									Page: page, PageSize: pageSize, TotalItems: total, TotalPages: totalPages,
+								}
+							}
+						}
+					}
+				}
+			}
+			response = SuccessBody{Success: true, Data: data, Meta: meta}
+		}
+
+		encoded, err := json.Marshal(response)
+		if err != nil {
+			original.WriteHeader(status)
+			_, _ = original.Write(body)
+			return
+		}
+		original.Header().Set("Content-Type", "application/json; charset=utf-8")
+		original.Header().Del("Content-Length")
+		original.WriteHeader(status)
+		_, _ = original.Write(encoded)
+	}
+}
+
+func isEnvelope(value any) bool {
+	object, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	_, hasSuccess := object["success"]
+	_, hasMeta := object["meta"]
+	_, hasData := object["data"]
+	_, hasError := object["error"]
+	return hasSuccess && hasMeta && (hasData || hasError)
+}
+
+func standardError(payload any, status int, meta ResponseMeta) ErrorBody {
+	if object, ok := payload.(map[string]any); ok {
+		if code, ok := object["error"].(string); ok {
+			message, _ := object["message"].(string)
+			details := map[string]any(nil)
+			if fields, ok := object["fields"].(map[string]any); ok {
+				details = fields
+			}
+			return ErrorBody{Success: false, Error: APIError{Code: code, Message: message, Details: details}, Meta: meta}
+		}
+	}
+	return ErrorBody{Success: false, Error: APIError{Code: "http_" + strconv.Itoa(status), Message: http.StatusText(status)}, Meta: meta}
+}
+
+func number(value any) (int64, bool) {
+	switch n := value.(type) {
+	case float64:
+		return int64(n), true
+	case json.Number:
+		parsed, err := n.Int64()
+		return parsed, err == nil
+	default:
+		return 0, false
+	}
 }
 
 // NewServer builds the standard Gin engine used by every service for

@@ -21,7 +21,8 @@ export async function refreshGatewayTokens(refreshToken: string): Promise<TokenP
       cache: "no-store",
     });
     if (!response.ok) return null;
-    const data = (await response.json()) as AuthResponse;
+    const payload = (await response.json()) as { data?: AuthResponse } & Partial<AuthResponse>;
+    const data = payload.data ?? payload;
     if (!data.accessToken || !data.refreshToken || !data.expiresIn) return null;
     return { accessToken: data.accessToken, refreshToken: data.refreshToken, expiresIn: data.expiresIn };
   } catch {
