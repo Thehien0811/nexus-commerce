@@ -8,6 +8,13 @@ import (
 type testNotificationStore struct{ items []Notification }
 
 func (s *testNotificationStore) Create(_ context.Context, item Notification) (Notification, error) {
+	if item.SourceEventID != "" {
+		for _, existing := range s.items {
+			if existing.SourceEventID == item.SourceEventID {
+				return existing, nil
+			}
+		}
+	}
 	s.items = append(s.items, item)
 	return item, nil
 }

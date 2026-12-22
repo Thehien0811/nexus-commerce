@@ -9,6 +9,7 @@ import (
 	notificationv1 "github.com/nexus-commerce/backend/api/gen/go/notification/v1"
 	orderv1 "github.com/nexus-commerce/backend/api/gen/go/order/v1"
 	"github.com/nexus-commerce/backend/pkg/httpx"
+	"google.golang.org/grpc/metadata"
 )
 
 type shippingAddressJSON struct {
@@ -84,6 +85,9 @@ func (g *Gateway) createOrder(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
 	defer cancel()
+	if key := c.GetHeader("Idempotency-Key"); key != "" {
+		ctx = metadata.AppendToOutgoingContext(ctx, "idempotency-key", key)
+	}
 	protoReq := &orderv1.CreateOrderRequest{
 		UserId: userID(c), UserEmail: userEmail(c), CartId: c.GetHeader("X-Cart-Id"),
 		AddressId: req.AddressID, PaymentMethod: req.PaymentMethod,
@@ -100,7 +104,11 @@ func (g *Gateway) createOrder(c *gin.Context) {
 		grpcError(c, err)
 		return
 	}
-	c.JSON(http.StatusCreated, orderJSONFromProto(o))
+	statusCode := http.StatusCreated
+	if o.GetStatus() == "pending" {
+		statusCode = http.StatusAccepted
+	}
+	c.JSON(statusCode, orderJSONFromProto(o))
 }
 
 func (g *Gateway) listOrders(c *gin.Context) {

@@ -10,7 +10,7 @@ import (
 )
 
 func TestChargeSuccessAndDecline(t *testing.T) {
-	srv := NewPaymentServer(testPaymentStore{})
+	srv := NewPaymentServer(&testPaymentStore{})
 	ctx := context.Background()
 
 	res, err := srv.Charge(ctx, &paymentv1.ChargeRequest{
@@ -53,7 +53,7 @@ func TestChargeSuccessAndDecline(t *testing.T) {
 }
 
 func TestRefundPartialAndFull(t *testing.T) {
-	srv := NewPaymentServer(testPaymentStore{})
+	srv := NewPaymentServer(&testPaymentStore{})
 	ctx := context.Background()
 
 	charged, err := srv.Charge(ctx, &paymentv1.ChargeRequest{AmountCents: 10000, Method: "wallet"})

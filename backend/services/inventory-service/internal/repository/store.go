@@ -86,28 +86,85 @@ func (p *pgStore) Set(ctx context.Context, item Item) (Item, error) {
 	return it, err
 }
 
-func (p *pgStore) Reserve(ctx context.Context, productID string, qty int32) (Item, error) {
-	if qty <= 0 {
-		return Item{}, errors.New("insufficient stock")
+func (p *pgStore) Reserve(ctx context.Context, orderID, productID string, qty int32) (Item, error) {
+	if orderID == "" || qty <= 0 {
+		return Item{}, errors.New("order id and positive quantity are required")
 	}
-	it, err := scanItem(p.pool.QueryRow(ctx, `UPDATE inventory SET reserved = reserved + $2, updated_at = NOW()
-		WHERE product_id=$1 AND quantity - reserved >= $2 RETURNING `+itemColumns, productID, qty))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Item{}, errors.New("insufficient stock")
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Item{}, err
 	}
-	return it, err
-}
-
-func (p *pgStore) Release(ctx context.Context, productID string, qty int32) (Item, error) {
-	if qty < 0 {
-		qty = 0
-	}
-	it, err := scanItem(p.pool.QueryRow(ctx, `UPDATE inventory SET reserved = GREATEST(reserved - $2, 0), updated_at = NOW()
-		WHERE product_id=$1 RETURNING `+itemColumns, productID, qty))
+	defer tx.Rollback(ctx)
+	it, err := scanItem(tx.QueryRow(ctx, `SELECT `+itemColumns+` FROM inventory WHERE product_id=$1 FOR UPDATE`, productID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, errNotFound
 	}
-	return it, err
+	if err != nil {
+		return Item{}, err
+	}
+	var existingQty int32
+	var reservationStatus string
+	err = tx.QueryRow(ctx, `SELECT quantity,status FROM inventory_reservations WHERE order_id=$1 AND product_id=$2`, orderID, productID).Scan(&existingQty, &reservationStatus)
+	if err == nil {
+		if existingQty != qty || reservationStatus != "reserved" {
+			return Item{}, domain.ErrReservationConflict
+		}
+		return it, tx.Commit(ctx)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Item{}, err
+	}
+	if it.Available() < qty {
+		return Item{}, domain.ErrInsufficientStock
+	}
+	it, err = scanItem(tx.QueryRow(ctx, `UPDATE inventory SET reserved=reserved+$2,updated_at=NOW() WHERE product_id=$1 RETURNING `+itemColumns, productID, qty))
+	if err != nil {
+		return Item{}, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO inventory_reservations(order_id,product_id,quantity,status) VALUES($1,$2,$3,'reserved')`, orderID, productID, qty)
+	if err != nil {
+		return Item{}, err
+	}
+	return it, tx.Commit(ctx)
+}
+
+func (p *pgStore) Release(ctx context.Context, orderID, productID string, qty int32) (Item, error) {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Item{}, err
+	}
+	defer tx.Rollback(ctx)
+	it, err := scanItem(tx.QueryRow(ctx, `SELECT `+itemColumns+` FROM inventory WHERE product_id=$1 FOR UPDATE`, productID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Item{}, errNotFound
+	}
+	if err != nil {
+		return Item{}, err
+	}
+	var reservedQty int32
+	var status string
+	err = tx.QueryRow(ctx, `SELECT quantity,status FROM inventory_reservations WHERE order_id=$1 AND product_id=$2 FOR UPDATE`, orderID, productID).Scan(&reservedQty, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return it, tx.Commit(ctx)
+	}
+	if err != nil {
+		return Item{}, err
+	}
+	if status == "released" {
+		return it, tx.Commit(ctx)
+	}
+	if qty != reservedQty {
+		return Item{}, errors.New("release quantity does not match reservation")
+	}
+	it, err = scanItem(tx.QueryRow(ctx, `UPDATE inventory SET reserved=GREATEST(reserved-$2,0),updated_at=NOW() WHERE product_id=$1 RETURNING `+itemColumns, productID, reservedQty))
+	if err != nil {
+		return Item{}, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND product_id=$2`, orderID, productID)
+	if err != nil {
+		return Item{}, err
+	}
+	return it, tx.Commit(ctx)
 }
 
 func (p *pgStore) List(ctx context.Context, page, size int, lowOnly bool, query string) ([]Item, int64, error) {

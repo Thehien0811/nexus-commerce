@@ -479,6 +479,13 @@ paths:
       tags: [Orders]
       operationId: createOrder
       summary: Checkout the current cart and create an order
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+          description: Reuse this key to receive the same order after a checkout retry.
       security:
         - bearerAuth: []
       requestBody:
@@ -490,6 +497,12 @@ paths:
       responses:
         '201':
           description: Order created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderEnvelope'
+        '202':
+          description: Checkout is still processing; poll the returned order resource.
           content:
             application/json:
               schema:
@@ -1536,7 +1549,7 @@ components:
           type: string
         status:
           type: string
-          enum: [pending, paid, processing, shipped, delivered, cancelled]
+          enum: [pending, cancellation_pending, paid, processing, shipped, delivered, cancelled, failed]
         paymentStatus:
           type: string
         paymentId:

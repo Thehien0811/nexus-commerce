@@ -9,6 +9,7 @@ import (
 	paymentv1 "github.com/nexus-commerce/backend/api/gen/go/payment/v1"
 	"github.com/nexus-commerce/backend/pkg/ids"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -77,33 +78,33 @@ func (s *PaymentServer) Charge(ctx context.Context, req *paymentv1.ChargeRequest
 // accumulated so double refunds and refunds above the captured amount are
 // rejected, and the payment status reflects partial vs full refunds.
 func (s *PaymentServer) Refund(ctx context.Context, req *paymentv1.RefundRequest) (*paymentv1.RefundResponse, error) {
-	pay, err := s.store.Get(ctx, req.GetPaymentId())
+	key := ids.New()
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if values := md.Get("idempotency-key"); len(values) > 0 && strings.TrimSpace(values[0]) != "" {
+			key = strings.TrimSpace(values[0])
+		}
+	}
+	current, err := s.store.Get(ctx, req.GetPaymentId())
 	if err != nil {
 		if errors.Is(err, errNotFound) {
 			return nil, status.Error(codes.NotFound, "payment not found")
 		}
 		return nil, status.Error(codes.Internal, "failed to load payment")
 	}
-	if pay.Status != "succeeded" && pay.Status != "partially_refunded" {
-		return nil, status.Error(codes.FailedPrecondition, "only successful payments can be refunded")
+	if current.Status == "succeeded" || current.Status == "partially_refunded" {
+		remaining := current.AmountCents - current.RefundedCents
+		if req.GetAmountCents() <= 0 || req.GetAmountCents() > remaining {
+			return nil, status.Errorf(codes.InvalidArgument, "refund amount must be between 1 and %d", remaining)
+		}
 	}
-	remaining := pay.AmountCents - pay.RefundedCents
-	if remaining <= 0 {
-		return nil, status.Error(codes.FailedPrecondition, "payment is already fully refunded")
+	pay, err := s.store.RefundOnce(ctx, req.GetPaymentId(), key, req.GetAmountCents())
+	if err != nil {
+		if errors.Is(err, errNotFound) {
+			return nil, status.Error(codes.NotFound, "payment not found")
+		}
+		return nil, status.Error(codes.FailedPrecondition, "payment cannot be refunded")
 	}
-	amount := req.GetAmountCents()
-	if amount <= 0 || amount > remaining {
-		return nil, status.Errorf(codes.InvalidArgument, "refund amount must be between 1 and %d", remaining)
-	}
-	refunded := pay.RefundedCents + amount
-	nextStatus := "partially_refunded"
-	if refunded == pay.AmountCents {
-		nextStatus = "refunded"
-	}
-	if _, err := s.store.UpdateRefund(ctx, pay.ID, refunded, nextStatus); err != nil {
-		return nil, status.Error(codes.Internal, "failed to refund payment")
-	}
-	return &paymentv1.RefundResponse{Success: true, Status: nextStatus}, nil
+	return &paymentv1.RefundResponse{Success: true, Status: pay.Status}, nil
 }
 
 func (s *PaymentServer) GetPayment(ctx context.Context, req *paymentv1.GetPaymentRequest) (*paymentv1.Payment, error) {

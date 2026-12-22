@@ -8,6 +8,7 @@ import (
 	cartv1 "github.com/nexus-commerce/backend/api/gen/go/cart/v1"
 	orderv1 "github.com/nexus-commerce/backend/api/gen/go/order/v1"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -45,9 +46,13 @@ func (f *fakeInventory) Release(_ context.Context, productID string, qty int32, 
 	return nil
 }
 
-type fakePayment struct{ refunded bool }
+type fakePayment struct {
+	refunded bool
+	charges  int
+}
 
 func (f *fakePayment) Charge(context.Context, string, string, int64, string, string) (string, string, error) {
+	f.charges++
 	return "pay_123", "succeeded", nil
 }
 func (f *fakePayment) Refund(context.Context, string, int64) error {
@@ -69,7 +74,7 @@ func TestCreateOrderReservesStockAndChargesPayment(t *testing.T) {
 	}}}
 	inv := &fakeInventory{stock: map[string]int32{"p1": 5}}
 	pay := &fakePayment{}
-	srv := NewOrderServer(testOrderStore{}, cart, inv, pay, fakeUsers{}, nil, nil)
+	srv := NewOrderServer(&testOrderStore{}, cart, inv, pay, fakeUsers{}, nil, nil)
 	ctx := context.Background()
 
 	order, err := srv.CreateOrder(ctx, &orderv1.CreateOrderRequest{
@@ -112,19 +117,41 @@ func TestCreateOrderReservesStockAndChargesPayment(t *testing.T) {
 	}
 }
 
-type failingOrderStore struct{ Store }
-
-func (failingOrderStore) CreateOrder(context.Context, Order) (Order, error) {
-	return Order{}, errors.New("database unavailable")
+func TestCheckoutIdempotencyReturnsExistingOrder(t *testing.T) {
+	store := &testOrderStore{}
+	cart := &fakeCart{cart: &cartv1.Cart{Id: "cart-1", Items: []*cartv1.CartItem{{ProductId: "p1", PriceCents: 1200, Quantity: 1}}}}
+	pay := &fakePayment{}
+	srv := NewOrderServer(store, cart, &fakeInventory{stock: map[string]int32{"p1": 2}}, pay, fakeUsers{}, nil, nil)
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("idempotency-key", "checkout-abc"))
+	req := &orderv1.CreateOrderRequest{UserId: "u1", CartId: "cart-1", ShippingAddress: &orderv1.ShippingAddress{
+		FullName: "Ada", Line1: "1 Way", City: "London", PostalCode: "SW1", Country: "UK",
+	}}
+	first, err := srv.CreateOrder(ctx, req)
+	if err != nil {
+		t.Fatalf("first checkout: %v", err)
+	}
+	second, err := srv.CreateOrder(ctx, req)
+	if err != nil {
+		t.Fatalf("replayed checkout: %v", err)
+	}
+	if first.Id != second.Id || pay.charges != 1 {
+		t.Fatalf("retry created duplicate work: first=%s second=%s charges=%d", first.Id, second.Id, pay.charges)
+	}
 }
 
-func TestCreateOrderRefundsPaymentWhenPersistFails(t *testing.T) {
+type failingOrderStore struct{ Store }
+
+func (failingOrderStore) StartCheckout(context.Context, Order, string, string) (Order, bool, error) {
+	return Order{}, false, errors.New("database unavailable")
+}
+
+func TestCreateOrderFailsBeforeStartingSagaWhenPersistFails(t *testing.T) {
 	cart := &fakeCart{cart: &cartv1.Cart{Id: "u1", Items: []*cartv1.CartItem{
 		{ProductId: "p1", Name: "Headphones", Sku: "EL-1", PriceCents: 6000, Quantity: 2},
 	}}}
 	inv := &fakeInventory{stock: map[string]int32{"p1": 5}}
 	pay := &fakePayment{}
-	srv := NewOrderServer(failingOrderStore{Store: testOrderStore{}}, cart, inv, pay, fakeUsers{}, nil, nil)
+	srv := NewOrderServer(failingOrderStore{Store: &testOrderStore{}}, cart, inv, pay, fakeUsers{}, nil, nil)
 
 	_, err := srv.CreateOrder(context.Background(), &orderv1.CreateOrderRequest{
 		UserId: "u1", AddressId: "addr-1", PaymentMethod: "card",
@@ -132,11 +159,11 @@ func TestCreateOrderRefundsPaymentWhenPersistFails(t *testing.T) {
 	if status.Code(err) != codes.Internal {
 		t.Fatalf("expected internal error, got %v", err)
 	}
-	if !pay.refunded {
-		t.Fatal("expected payment to be refunded when order persistence fails")
+	if pay.refunded || pay.charges != 0 {
+		t.Fatal("payment must not be touched when saga persistence fails")
 	}
 	if inv.stock["p1"] != 5 {
-		t.Fatalf("expected stock to be released, got %d", inv.stock["p1"])
+		t.Fatalf("expected stock to remain unchanged, got %d", inv.stock["p1"])
 	}
 	if cart.cleared {
 		t.Fatal("cart must not be cleared when order persistence fails")

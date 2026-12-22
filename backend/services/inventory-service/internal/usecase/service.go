@@ -8,6 +8,7 @@ import (
 	inventoryv1 "github.com/nexus-commerce/backend/api/gen/go/inventory/v1"
 	"github.com/nexus-commerce/backend/pkg/events"
 	"github.com/nexus-commerce/backend/pkg/seed"
+	"github.com/nexus-commerce/backend/services/inventory-service/internal/domain"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -86,9 +87,15 @@ func (s *InventoryServer) SetStock(ctx context.Context, req *inventoryv1.SetStoc
 }
 
 func (s *InventoryServer) ReserveStock(ctx context.Context, req *inventoryv1.ReserveStockRequest) (*inventoryv1.ReserveStockResponse, error) {
-	it, err := s.store.Reserve(ctx, req.GetProductId(), req.GetQuantity())
+	it, err := s.store.Reserve(ctx, req.GetOrderId(), req.GetProductId(), req.GetQuantity())
 	if err != nil {
-		return &inventoryv1.ReserveStockResponse{Success: false, Message: "insufficient stock"}, nil
+		if errors.Is(err, domain.ErrInsufficientStock) || errors.Is(err, errNotFound) {
+			return &inventoryv1.ReserveStockResponse{Success: false, Message: "insufficient stock"}, nil
+		}
+		if errors.Is(err, domain.ErrReservationConflict) {
+			return nil, status.Error(codes.FailedPrecondition, "reservation conflicts with existing order reservation")
+		}
+		return nil, status.Error(codes.Unavailable, "inventory reservation could not be persisted")
 	}
 	s.emit(ctx, "inventory.updated", map[string]any{"product_id": it.ProductID, "stock": it.Available(), "order_id": req.GetOrderId()})
 	if it.Low() {
@@ -98,9 +105,12 @@ func (s *InventoryServer) ReserveStock(ctx context.Context, req *inventoryv1.Res
 }
 
 func (s *InventoryServer) ReleaseStock(ctx context.Context, req *inventoryv1.ReleaseStockRequest) (*inventoryv1.ReleaseStockResponse, error) {
-	it, err := s.store.Release(ctx, req.GetProductId(), req.GetQuantity())
+	it, err := s.store.Release(ctx, req.GetOrderId(), req.GetProductId(), req.GetQuantity())
 	if err != nil {
-		return &inventoryv1.ReleaseStockResponse{Success: false}, nil
+		if errors.Is(err, errNotFound) {
+			return nil, status.Error(codes.NotFound, "stock record not found")
+		}
+		return nil, status.Error(codes.Unavailable, "inventory release could not be persisted")
 	}
 	s.emit(ctx, "inventory.updated", map[string]any{"product_id": it.ProductID, "stock": it.Available(), "order_id": req.GetOrderId()})
 	return &inventoryv1.ReleaseStockResponse{Success: true}, nil

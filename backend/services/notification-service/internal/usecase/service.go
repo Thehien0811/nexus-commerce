@@ -130,6 +130,7 @@ func (s *NotificationServer) HandleEvent(ctx context.Context, subject string, pa
 	}
 	if _, err := s.record(ctx, Notification{
 		UserID: userID, Email: email, Channel: "email", Template: templateName, Subject: subj, Body: body,
+		SourceEventID: evt.ID,
 	}); err != nil && s.log != nil {
 		s.log.Warn("notification_event_dropped", "subject", subject, "error", err)
 	}

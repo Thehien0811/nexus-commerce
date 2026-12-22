@@ -60,7 +60,12 @@ func main() {
 	defer userConn.Close()
 
 	bus, nats := events.Open(config.Get("NATS_URL", ""), log)
-	defer bus.Close()
+	if bus != nil {
+		defer bus.Close()
+	}
+	if !nats {
+		log.Warn("order_outbox_waiting_for_nats", "message", "events remain in PostgreSQL outbox until NATS JetStream is available")
+	}
 	log.Info("events_ready", "backend", map[bool]string{true: "nats-jetstream", false: "memory"}[nats])
 
 	srv := usecase.NewOrderServer(
@@ -71,6 +76,7 @@ func main() {
 		repository.NewGRPCUserClient(userv1.NewUserServiceClient(userConn)),
 		bus, log,
 	)
+	go srv.RunWorker(ctx)
 	httpSrv := httpx.NewServer("order-service", log, func(ctx context.Context) error { return pool.Ping(ctx) })
 	go func() {
 		if err := httpx.Serve(ctx, log, "order-service", ":"+config.Get("HTTP_PORT", "9006"), httpSrv); err != nil {

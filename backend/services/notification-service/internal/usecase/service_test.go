@@ -50,13 +50,16 @@ func TestHandleEventUsesTemplatesAndPersists(t *testing.T) {
 	srv := NewNotificationServer(&testNotificationStore{}, nil)
 	ctx := context.Background()
 	publish := func(subject string, data map[string]any) {
-		payload, err := json.Marshal(events.Event{Data: data})
+		payload, err := json.Marshal(events.Event{ID: subject, Data: data})
 		if err != nil {
 			t.Fatalf("marshal event: %v", err)
 		}
 		srv.HandleEvent(ctx, subject, payload)
 	}
 
+	publish("orders.created", map[string]any{
+		"order_id": "o-1", "user_id": "u1", "user_email": "ada@example.com", "total_cents": float64(12345),
+	})
 	publish("orders.created", map[string]any{
 		"order_id": "o-1", "user_id": "u1", "user_email": "ada@example.com", "total_cents": float64(12345),
 	})

@@ -1,4 +1,4 @@
-# subject, resource, action
+  # subject, resource, action
 p, customer, /api/v1/auth/me, GET
 p, customer, /api/v1/users/me, GET
 p, customer, /api/v1/users/me, PATCH

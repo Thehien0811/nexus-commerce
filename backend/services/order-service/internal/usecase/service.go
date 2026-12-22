@@ -7,12 +7,12 @@ import (
 	"strings"
 	"time"
 
-	cartv1 "github.com/nexus-commerce/backend/api/gen/go/cart/v1"
 	orderv1 "github.com/nexus-commerce/backend/api/gen/go/order/v1"
 	"github.com/nexus-commerce/backend/pkg/events"
 	"github.com/nexus-commerce/backend/pkg/ids"
 	"github.com/nexus-commerce/backend/services/order-service/internal/usecase/ports"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -60,19 +60,21 @@ func toProtoOrder(o Order) *orderv1.Order {
 	}
 }
 
-func (s *OrderServer) publish(ctx context.Context, subject string, data map[string]any) {
-	if s.bus == nil {
-		return
-	}
-	if err := s.bus.Publish(ctx, subject, events.Event{Data: data}); err != nil && s.log != nil {
-		s.log.Warn("event_publish_failed", "subject", subject, "error", err)
-	}
-}
-
 func (s *OrderServer) CreateOrder(ctx context.Context, req *orderv1.CreateOrderRequest) (*orderv1.Order, error) {
 	userID := strings.TrimSpace(req.GetUserId())
 	if userID == "" {
 		return nil, status.Error(codes.Unauthenticated, "authentication required")
+	}
+	idempotencyKey := checkoutIdempotencyKey(ctx)
+	if idempotencyKey != "" {
+		if existing, err := s.store.FindIdempotentOrder(ctx, userID, idempotencyKey); err == nil {
+			if existing.Status == "failed" {
+				return nil, status.Error(codes.FailedPrecondition, "checkout could not be completed")
+			}
+			return toProtoOrder(existing), nil
+		} else if !errors.Is(err, errNotFound) {
+			return nil, status.Error(codes.Internal, "failed to check checkout idempotency")
+		}
 	}
 	var shipping ShippingAddress
 	if req.GetAddressId() != "" {
@@ -107,28 +109,8 @@ func (s *OrderServer) CreateOrder(ctx context.Context, req *orderv1.CreateOrderR
 	if method == "" {
 		method = "card"
 	}
-	orderID := ids.New()
-	reserved := make([]*cartv1.CartItem, 0, len(cart.GetItems()))
-	releaseAll := func() {
-		for _, it := range reserved {
-			_ = s.inventory.Release(context.Background(), it.GetProductId(), it.GetQuantity(), orderID)
-		}
-	}
 	var subtotal int64
 	for _, it := range cart.GetItems() {
-		ok, msg, err := s.inventory.Reserve(ctx, it.GetProductId(), it.GetQuantity(), orderID)
-		if err != nil {
-			releaseAll()
-			return nil, status.Error(codes.Unavailable, "inventory service unavailable")
-		}
-		if !ok {
-			releaseAll()
-			if msg == "" {
-				msg = "insufficient stock"
-			}
-			return nil, status.Errorf(codes.FailedPrecondition, "%s: %s", it.GetName(), msg)
-		}
-		reserved = append(reserved, it)
 		subtotal += it.GetPriceCents() * int64(it.GetQuantity())
 	}
 	shippingCents := int64(999)
@@ -136,16 +118,6 @@ func (s *OrderServer) CreateOrder(ctx context.Context, req *orderv1.CreateOrderR
 		shippingCents = 0
 	}
 	total := subtotal + shippingCents
-
-	paymentID, payStatus, err := s.payment.Charge(ctx, userID, orderID, total, "USD", method)
-	if err != nil {
-		releaseAll()
-		return nil, status.Error(codes.FailedPrecondition, "payment could not be processed")
-	}
-	if payStatus != "succeeded" {
-		releaseAll()
-		return nil, status.Error(codes.FailedPrecondition, "payment was declined")
-	}
 
 	items := make([]OrderItem, 0, len(cart.GetItems()))
 	for _, it := range cart.GetItems() {
@@ -155,24 +127,38 @@ func (s *OrderServer) CreateOrder(ctx context.Context, req *orderv1.CreateOrderR
 			LineTotalCents: it.GetPriceCents() * int64(it.GetQuantity()),
 		})
 	}
-	order, err := s.store.CreateOrder(ctx, Order{
-		ID: orderID, UserID: userID, UserEmail: req.GetUserEmail(), Status: "paid",
-		PaymentStatus: "paid", PaymentID: paymentID, PaymentMethod: method,
+	orderID := ids.New()
+	order, duplicate, err := s.store.StartCheckout(ctx, Order{
+		ID: orderID, UserID: userID, UserEmail: req.GetUserEmail(), Status: "pending",
+		PaymentStatus: "pending", PaymentMethod: method,
 		SubtotalCents: subtotal, ShippingCents: shippingCents, TotalCents: total, Currency: "USD",
 		Shipping: shipping, Items: items,
-	})
+	}, req.GetCartId(), idempotencyKey)
 	if err != nil {
-		if refundErr := s.payment.Refund(ctx, paymentID, total); refundErr != nil && s.log != nil {
-			s.log.Warn("order_payment_rollback_failed", "payment_id", paymentID, "error", refundErr)
-		}
-		releaseAll()
-		return nil, status.Error(codes.Internal, "failed to create order")
+		return nil, status.Error(codes.Internal, "failed to start checkout")
 	}
-	_ = s.cart.ClearCart(ctx, req.GetCartId(), userID)
-	s.publish(ctx, "orders.created", map[string]any{
-		"order_id": order.ID, "user_id": userID, "user_email": order.UserEmail, "total_cents": order.TotalCents,
-	})
+	if !duplicate {
+		if err := s.RunSaga(ctx, order.ID); err != nil && s.log != nil {
+			s.log.Warn("checkout_saga_deferred", "order_id", order.ID, "error", err)
+		}
+	}
+	order, err = s.store.GetOrder(ctx, order.ID)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to load checkout state")
+	}
+	if order.Status == "failed" {
+		return nil, status.Error(codes.FailedPrecondition, "checkout could not be completed")
+	}
 	return toProtoOrder(order), nil
+}
+
+func checkoutIdempotencyKey(ctx context.Context) string {
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if values := md.Get("idempotency-key"); len(values) > 0 {
+			return strings.TrimSpace(values[0])
+		}
+	}
+	return ""
 }
 
 func (s *OrderServer) GetOrder(ctx context.Context, req *orderv1.GetOrderRequest) (*orderv1.Order, error) {
@@ -222,35 +208,31 @@ func (s *OrderServer) UpdateOrderStatus(ctx context.Context, req *orderv1.Update
 	if !validStatuses[next] {
 		return nil, status.Error(codes.InvalidArgument, "invalid order status")
 	}
-	existing, err := s.store.GetOrder(ctx, req.GetId())
-	if err != nil {
+	if _, err := s.store.GetOrder(ctx, req.GetId()); err != nil {
 		return nil, status.Error(codes.NotFound, "order not found")
 	}
-	updated, err := s.store.UpdateStatus(ctx, req.GetId(), next)
-	if err != nil {
-		return nil, status.Error(codes.Internal, "failed to update order")
-	}
-	if next == "cancelled" && existing.Status != "cancelled" {
-		for _, it := range existing.Items {
-			_ = s.inventory.Release(ctx, it.ProductID, it.Quantity, existing.ID)
+	var err error
+	var updated Order
+	if next == "cancelled" {
+		updated, _, err = s.store.StartCancellation(ctx, req.GetId())
+		if err != nil {
+			return nil, status.Error(codes.FailedPrecondition, "order cannot be cancelled in its current status")
 		}
-		if existing.PaymentID != "" && existing.PaymentStatus == "paid" {
-			if err := s.payment.Refund(ctx, existing.PaymentID, existing.TotalCents); err == nil {
-				persisted, persistErr := s.store.UpdatePaymentStatus(ctx, existing.ID, "refunded")
-				if persistErr == nil {
-					updated = persisted
-				} else {
-					updated.PaymentStatus = "refunded"
-					if s.log != nil {
-						s.log.Warn("order_payment_status_persist_failed", "order_id", existing.ID, "error", persistErr)
-					}
-				}
+		if updated.Status != "cancelled" {
+			if err := s.RunSaga(ctx, updated.ID); err != nil && s.log != nil {
+				s.log.Warn("cancellation_saga_deferred", "order_id", updated.ID, "error", err)
+			}
+			updated, err = s.store.GetOrder(ctx, updated.ID)
+			if err != nil {
+				return nil, status.Error(codes.Internal, "failed to load cancellation state")
 			}
 		}
+	} else {
+		updated, err = s.store.UpdateStatusAndOutbox(ctx, req.GetId(), next)
+		if err != nil {
+			return nil, status.Error(codes.Internal, "failed to update order")
+		}
 	}
-	s.publish(ctx, "orders.status_changed", map[string]any{
-		"order_id": updated.ID, "user_id": updated.UserID, "user_email": updated.UserEmail, "status": next,
-	})
 	return toProtoOrder(updated), nil
 }
 

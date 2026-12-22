@@ -37,6 +37,8 @@ type memoryBus struct {
 	subs []memSub
 }
 
+func (*memoryBus) Durable() bool { return false }
+
 type memSub struct {
 	pattern string
 	handler Handler
@@ -45,7 +47,9 @@ type memSub struct {
 func newMemoryBus() *memoryBus { return &memoryBus{} }
 
 func (m *memoryBus) Publish(ctx context.Context, subject string, event Event) error {
-	event.ID = uuid.NewString()
+	if event.ID == "" {
+		event.ID = uuid.NewString()
+	}
 	event.Timestamp = time.Now().UTC()
 	if event.Type == "" {
 		event.Type = subject
@@ -94,6 +98,8 @@ type natsBus struct {
 	log  *slog.Logger
 }
 
+func (*natsBus) Durable() bool { return true }
+
 const streamName = "NEXUS"
 
 func newNATSBus(url string, log *slog.Logger) (*natsBus, error) {
@@ -122,7 +128,9 @@ func newNATSBus(url string, log *slog.Logger) (*natsBus, error) {
 }
 
 func (n *natsBus) Publish(ctx context.Context, subject string, event Event) error {
-	event.ID = uuid.NewString()
+	if event.ID == "" {
+		event.ID = uuid.NewString()
+	}
 	event.Timestamp = time.Now().UTC()
 	if event.Type == "" {
 		event.Type = subject
@@ -131,7 +139,11 @@ func (n *natsBus) Publish(ctx context.Context, subject string, event Event) erro
 	if err != nil {
 		return err
 	}
-	_, err = n.js.Publish(ctx, subject, b)
+	if event.ID != "" {
+		_, err = n.js.Publish(ctx, subject, b, jetstream.WithMsgID(event.ID))
+	} else {
+		_, err = n.js.Publish(ctx, subject, b)
+	}
 	return err
 }
 

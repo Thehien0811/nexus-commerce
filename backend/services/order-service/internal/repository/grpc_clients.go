@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 
 	cartv1 "github.com/nexus-commerce/backend/api/gen/go/cart/v1"
 	inventoryv1 "github.com/nexus-commerce/backend/api/gen/go/inventory/v1"
@@ -9,6 +10,7 @@ import (
 	paymentv1 "github.com/nexus-commerce/backend/api/gen/go/payment/v1"
 	userv1 "github.com/nexus-commerce/backend/api/gen/go/user/v1"
 	"github.com/nexus-commerce/backend/services/order-service/internal/usecase/ports"
+	"google.golang.org/grpc/metadata"
 )
 
 type grpcCartClient struct{ c cartv1.CartServiceClient }
@@ -43,7 +45,10 @@ func (g grpcInventoryClient) Reserve(ctx context.Context, productID string, qty 
 	return res.GetSuccess(), res.GetMessage(), nil
 }
 func (g grpcInventoryClient) Release(ctx context.Context, productID string, qty int32, orderID string) error {
-	_, err := g.c.ReleaseStock(ctx, &inventoryv1.ReleaseStockRequest{ProductId: productID, Quantity: qty, OrderId: orderID})
+	res, err := g.c.ReleaseStock(ctx, &inventoryv1.ReleaseStockRequest{ProductId: productID, Quantity: qty, OrderId: orderID})
+	if err == nil && !res.GetSuccess() {
+		return errors.New("inventory release was not applied")
+	}
 	return err
 }
 
@@ -64,7 +69,11 @@ func (g grpcPaymentClient) Charge(ctx context.Context, userID, orderID string, a
 	return res.GetPaymentId(), res.GetStatus(), nil
 }
 func (g grpcPaymentClient) Refund(ctx context.Context, paymentID string, amountCents int64) error {
-	_, err := g.c.Refund(ctx, &paymentv1.RefundRequest{PaymentId: paymentID, AmountCents: amountCents})
+	ctx = metadata.AppendToOutgoingContext(ctx, "idempotency-key", "order-cancel:"+paymentID)
+	res, err := g.c.Refund(ctx, &paymentv1.RefundRequest{PaymentId: paymentID, AmountCents: amountCents})
+	if err == nil && !res.GetSuccess() {
+		return errors.New("payment refund was not applied")
+	}
 	return err
 }
 

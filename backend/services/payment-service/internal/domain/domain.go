@@ -21,4 +21,5 @@ type Repository interface {
 	Create(context.Context, Payment) (Payment, error)
 	Get(context.Context, string) (Payment, error)
 	UpdateRefund(context.Context, string, int64, string) (Payment, error)
+	RefundOnce(context.Context, string, string, int64) (Payment, error)
 }

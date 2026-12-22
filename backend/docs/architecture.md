@@ -47,7 +47,8 @@ The diagram shows current process dependencies. All ten Go services must connect
 
 - Public HTTP endpoints are exposed by the API gateway and service HTTP servers. The canonical OpenAPI document is `api/openapi/nexus.yaml`.
 - Internal synchronous calls use protobuf contracts in `api/proto/` and generated Go clients in `api/gen/go/`.
-- Inventory and order publish domain events through `pkg/events`; notification subscribes to order and inventory subjects. `pkg/events` currently falls back to an in-process bus when NATS is not configured or reachable.
+- Checkout and order cancellation use a persisted orchestration Saga in `order-service`. Saga checkpoints and an event outbox live in the order database; a worker resumes due steps after restart. Inventory reservations and payment charges/refunds are idempotent across retries.
+- `order-service` publishes order events from its PostgreSQL outbox to NATS JetStream. Notification processing deduplicates by event ID. `pkg/events` can fall back to an in-process bus for other service events; order outbox rows are retained unless a durable JetStream bus is available.
 - `pkg/httpx` standardizes health, readiness, Prometheus metrics, request IDs, access logging, and CORS. Readiness can check service dependencies.
 - `pkg/grpcx` provides shared gRPC dialing, request logging, and context-aware graceful shutdown.
 - Persistent service schemas are stored in each service's `migrations/001_initial.sql`. The shared migration runner records service/version pairs and serializes concurrent startup migrations.
@@ -112,4 +113,4 @@ Persistent services select their logical PostgreSQL database independently, even
 
 - Audit and phased migration checklist: `backend-audit-plan.md`.
 - Current changes: command and internal package boundaries, required service-specific PostgreSQL connections, per-service repositories and migrations, shared HTTP/gRPC shutdown, readiness checks, and focused use case/database tests.
-- Remaining work includes separating protobuf transport DTOs from use cases, transactional outbox and idempotency, full OpenTelemetry tracing, and broader integration tests against PostgreSQL, Redis, and NATS.
+- Remaining work includes separating protobuf transport DTOs from use cases, full OpenTelemetry tracing, and broader integration tests against PostgreSQL, Redis, and NATS.

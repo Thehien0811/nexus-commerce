@@ -36,19 +36,19 @@ func (s testInventoryStore) Set(_ context.Context, item Item) (Item, error) {
 	s[item.ProductID] = item
 	return item, nil
 }
-func (s testInventoryStore) Reserve(ctx context.Context, id string, qty int32) (Item, error) {
+func (s testInventoryStore) Reserve(ctx context.Context, orderID, id string, qty int32) (Item, error) {
 	item, err := s.Get(ctx, id)
 	if err != nil {
 		return Item{}, err
 	}
 	if item.Available() < qty {
-		return Item{}, errors.New("insufficient stock")
+		return Item{}, domain.ErrInsufficientStock
 	}
 	item.Reserved += qty
 	s[id] = item
 	return item, nil
 }
-func (s testInventoryStore) Release(ctx context.Context, id string, qty int32) (Item, error) {
+func (s testInventoryStore) Release(ctx context.Context, orderID, id string, qty int32) (Item, error) {
 	item, err := s.Get(ctx, id)
 	if err != nil {
 		return Item{}, err

@@ -7,6 +7,8 @@ import (
 )
 
 var ErrNotFound = errors.New("not found")
+var ErrInsufficientStock = errors.New("insufficient stock")
+var ErrReservationConflict = errors.New("reservation conflicts with existing order reservation")
 
 type Item struct {
 	ProductID         string
@@ -24,8 +26,8 @@ type Repository interface {
 	Get(context.Context, string) (Item, error)
 	GetBatch(context.Context, []string) ([]Item, error)
 	Set(context.Context, Item) (Item, error)
-	Reserve(context.Context, string, int32) (Item, error)
-	Release(context.Context, string, int32) (Item, error)
+	Reserve(context.Context, string, string, int32) (Item, error)
+	Release(context.Context, string, string, int32) (Item, error)
 	List(context.Context, int, int, bool, string) ([]Item, int64, error)
 	LowStockCount(context.Context) (int64, error)
 	Delete(context.Context, string) error

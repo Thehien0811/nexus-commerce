@@ -6,8 +6,8 @@ import (
 )
 
 type Notification struct {
-	ID, UserID, Email, Channel, Template, Subject, Body, Status string
-	CreatedAt                                                   time.Time
+	ID, SourceEventID, UserID, Email, Channel, Template, Subject, Body, Status string
+	CreatedAt                                                                  time.Time
 }
 
 type Repository interface {
